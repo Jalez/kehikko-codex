@@ -380,7 +380,7 @@ export async function listing(
     const kept = Object.hasOwn(read.value.sessions, id) ? read.value.sessions[id] : undefined
     const keptAt = kept?.lastActive ? Date.parse(kept.lastActive) : NaN
     const said = known.get(id)
-    const label = said?.label || run?.label || kept?.label || ''
+    const label = runs.titled(id, said) || run?.label || kept?.label || ''
     return {
       id,
       label,
