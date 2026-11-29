@@ -1,4 +1,4 @@
-import { isResumeLine } from 'kehikot-module-protocol'
+import { TURN_REMINDER, isResumeLine } from 'kehikot-module-protocol'
 
 /**
  * What a conversation's own record says about how it ended: whether its last turn was still under
@@ -71,6 +71,13 @@ const said = (row: Row): string => {
   return Array.isArray(content) ? content.map((part: unknown) => (typeof part === 'object' && part !== null ? String((part as { text?: unknown }).text ?? '') : '')).join('') : ''
 }
 
+/** What the person's own words start with in what Kehikot types into a conversation (`typedMessages`): an answer from the Inbox is theirs, a module's report or another session's note (under `⟦…⟧` too) is not. */
+export const PERSON_FRAME = '\u27e6Your person via '
+/** A prompt Kehikot typed into the conversation, and not for the person: a module's report, another session's note, its own reminder. It wakes the conversation, and is not the person saying something. */
+export function typedNotice(said: string): boolean {
+  return said.trim() === TURN_REMINDER || (said.startsWith('\u27e6') && !said.includes(PERSON_FRAME))
+}
+
 /**
  * When the person last said something in the conversation: a prompt they typed. A line of this
  * module's own (`except`) is not the person. Negative infinity for none.
@@ -80,7 +87,7 @@ export function lastPrompt(text: string, except: readonly string[] = []): number
   for (const row of rows(text)) {
     if (row.type !== 'event_msg' || row.payload?.type !== 'item_completed' || row.payload.item?.type !== 'UserMessage') continue
     const words = said(row).trim()
-    if (!words || isResumeLine(words) || except.some((line) => words === line)) continue
+    if (!words || isResumeLine(words) || typedNotice(words) || except.some((line) => words === line)) continue
     const at = timeOf(row)
     if (Number.isFinite(at) && at > last) last = at
   }
