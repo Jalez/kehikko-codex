@@ -110,7 +110,10 @@ describe('which folders a session may be given', () => {
     symlinkSync(join(home, '.codex'), link)
     expect(folderIssue(link, { exists: true, home })).toContain('sessions are not given it')
     expect(folderIssue(real, { exists: true, home })).toContain('sessions are not given it')
-    if (process.platform === 'darwin') expect(folderIssue(join(home, '.Codex'), { exists: true, home })).toContain('sessions are not given it')
+    if (process.platform === 'darwin') {
+      expect(folderIssue(join(home, '.Codex'), { exists: true, home })).toContain('sessions are not given it')
+      expect(folderIssue(join(home, '.Codex'), { home })).toContain('sessions are not given it')
+    }
     /* A home folder that is itself a link, asked for by where it really is. */
     const linked = join(folder('links'), 'home')
     symlinkSync(home, linked)
