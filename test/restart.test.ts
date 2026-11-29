@@ -201,8 +201,9 @@ describe('a conversation a restart cut off mid-turn', () => {
     born(dir, HERE, A, null)
     born(dir, HERE, C, null)
     const now = Date.now()
-    writeRollout(A, dir, [started(now - 60_000), typed(now - 60_000)])
-    writeRollout(C, dir, [started(now - 60_000), typed(now - 60_000), completed(now - 50_000)])
+    /* Grown a moment ago, and never in the same millisecond: a file's time has fractions, and one after `now` is judged as no past at all. */
+    writeRollout(A, dir, [started(now - 60_000), typed(now - 60_000)], now - 1_000)
+    writeRollout(C, dir, [started(now - 60_000), typed(now - 60_000), completed(now - 50_000)], now - 1_000)
     const one = m.module()
     one.runs.know(dir)
     await one.runs.recovered(dir)

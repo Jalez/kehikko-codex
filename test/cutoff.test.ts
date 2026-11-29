@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import { TURN_REMINDER } from 'kehikot-module-protocol'
+
 import { cutOffWords, cutOffs, lastPrompt, midTurn, movedOn } from '../cutoff.ts'
 
 /** How a Codex conversation's record says it ended (rows measured on 0.164.0). */
@@ -39,5 +41,15 @@ describe('lastPrompt', () => {
     expect(lastPrompt(text)).toBe(Date.parse('2026-10-26T01:00:02.000Z'))
     expect(lastPrompt(text, ['mine'])).toBe(Date.parse('2026-10-26T01:00:00.000Z'))
     expect(lastPrompt(ev('task_started'))).toBe(Number.NEGATIVE_INFINITY)
+  })
+})
+
+describe('Kehikot’s typed notices are not the person', () => {
+  test('a module’s or another session’s note and the reminder typed in are not moving on; the person’s reply from the Inbox is', () => {
+    const at = '2026-10-26T01:00:05.000Z'
+    expect(movedOn(said('⟦Queue · report #12⟧ Run "bun test" passed', at), 0)).toBe(false)
+    expect(movedOn(said(TURN_REMINDER, at), 0)).toBe(false)
+    expect(movedOn(said('⟦Your person via Kehikot · reply⟧ yes', at), 0)).toBe(true)
+    expect(movedOn(said('⟦Queue · report #12⟧ passed\n⟦Your person via Kehikot⟧ go on', at), 0)).toBe(true)
   })
 })

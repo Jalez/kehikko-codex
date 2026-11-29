@@ -11,23 +11,23 @@ import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLi
 import type { RunSockets } from 'kehikot-module-protocol/run'
 import { messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
 import type { DeliveryState } from 'kehikot-module-protocol'
-import { RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
+import { DECISION_EVENT, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
 import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from './input.ts'
 import { Gauges } from './gauges.ts'
 import { contextOf, type Context } from './meter.ts'
 import { isKehikkoKey, kehikkoOf, placeKey, sortedParts, type Kehikko } from './place.ts'
 import { readSpace, type SpaceStep } from './spaces.ts'
-import { cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
+import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { StatusReader } from './status.ts'
-import { PROGRAM, TELLS, headOf, home, learnSession, recordFile, sessionName, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State } from './program.ts'
+import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, tokenFor, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { CONTEXT_EVENTS, GUARD_MATCHER, GUARD_TIMEOUT, contextScriptIn, guardScriptIn, filesFor, removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { WorkQueueLookup, askedProviders, type FindProviders } from './workQueue.ts'
 import { sessionFlags } from './settings.ts'
-import { extraFolders, folderFlags, sameFolders } from './folders.ts'
+import { extraFolders, folderFlags, refusedLine, sameFolders } from './folders.ts'
 import { configDirOf, doorArgs, freshToken, hostDoors, onStartingHost, withOwnDoor, hostPlace, type DoorsAsked, type HostPlace, type SessionDoor } from './doorConfig.ts'
 import { readPlaceKey } from './place.ts'
 import { AGENT_ID, AGENT_TYPE, FOUND_MOST, isResearch, subagentTask, type Found, type Told } from './research.ts'
@@ -631,6 +631,13 @@ export interface Run {
    */
   turnEnd: TurnEnd | null
   /**
+   * The decision its agent asked the person for (`needs-decision`) and they have not answered: an
+   * Inbox item of its own, kept through the turns that follow — a module's report or another session's
+   * note typed in wakes it and it ends some other way. It goes when the person answers (types in the
+   * session, or sends a reply from the Inbox), when the agent asks a newer one, or when they dismiss it.
+   */
+  decision: (TurnEnd & { at: number }) | null
+  /**
    * What the reminder after a stall needs (protocol 2.56.0, `turnReminder`): when its turn ended and
    * how, what the person typed or sent since, and whether it was already reminded (`remind`).
    */
@@ -711,6 +718,8 @@ export interface Run {
    * the session restarts" compares against. Absent for a run started with none.
    */
   folders?: string[]
+  /** Why folders on the project's list were not given to it when it was started (folders.ts `refusedFolders`). */
+  leftOut?: string[]
   /** Its `--mcp-config` file, removed when the process ends. */
   config: string | null
   /** Its own folder (`sessionKit` in skills.ts: its skills and its context hook), removed when the process ends. */
@@ -951,11 +960,29 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
         project: run.projectPath,
       })
     }
+    /* How its last turn ended (protocol 2.55.0), once it has: a finished session's item is this. */
+    const end = run.state === 'finished' ? endOf(run) : null
+    /* A decision it asked for and the person has not answered (`decision`): an item of its own, kept
+       whatever its later turns ended with, and while it works on one. */
+    if (run.decision) {
+      const question = turnQuestion(run.decision, { module: ID, session: run.settled ?? run.id })
+      rows.push({
+        id: `${run.settled ?? run.id}:decision`,
+        state: 'attention',
+        label: clip(run.decision.label ?? '', ACTIVITY_LABEL),
+        ...(Object.keys(place).length > 0 ? { place: { ...place, ...(place.parts ? { parts: [...place.parts] } : {}) } } : {}),
+        since: run.decision.at,
+        detail: clip(run.decision.detail, ACTIVITY_DETAIL),
+        event: DECISION_EVENT,
+        ...(question && run.settled ? { question } : {}),
+        project: run.projectPath,
+      })
+      /* The turn that asked it: that item is the decision's, said once. */
+      if (end?.event === DECISION_EVENT) continue
+    }
     if (!run.state) continue
     /* A question the person has already seen, or a conversation with no turn yet, is no Inbox line. */
     if (run.state === 'needs-you' && !needsYou(run)) continue
-    /* How its last turn ended (protocol 2.55.0), once it has: a finished session's item is this. */
-    const end = run.state === 'finished' ? endOf(run) : null
     const state = end ? end.state : ACTIVITY_STATE[run.state]
     const detail = end ? end.detail : run.state === 'needs-you' ? 'waiting for you: a permission or an answer' : 'working'
     /* A decision, answered from the Inbox (protocol 2.55.0): addressed to the conversation, and only for
@@ -2059,6 +2086,8 @@ export class Runs {
       if (!run.ended) run.pty.write(submit)
     }, ENTER_AFTER).unref?.()
     if (state === 'busy') this.checkQueued(run, now)
+    /* A reply the person sent from the Inbox answers it; a module's or another session's note does not. */
+    if (text.includes(PERSON_FRAME)) this.answered(run)
     this.log(`codex: a message came for ${run.settled ?? run.id}, ${state === 'idle' ? 'idle at its prompt; typed into it' : 'working; queued for after its turn'}`)
     return true
   }
@@ -2166,6 +2195,14 @@ export class Runs {
     return null
   }
 
+  /**
+   * The conversation an id stands for: the handle `start` answered (protocol 2.99.0) is its run's own
+   * id, and the conversation's is the one its program gave it. Any other id is itself.
+   */
+  sessionOf(asked: string): string {
+    return this.find(asked)?.settled ?? learnedSession(asked) ?? asked
+  }
+
   /** The sessions running now, oldest first. */
   sessions(): Run[] {
     return [...this.runs.values()].filter((run) => run.what === 'session').sort((a, b) => a.startedAt - b.startedAt)
@@ -2216,6 +2253,31 @@ export class Runs {
     return run
   }
 
+  /** The titles of the tasks started here, by conversation (`entitle`). */
+  private readonly titles = new Map<string, string>()
+
+  /** A conversation's label: its program's, except that a task's title stands before its first prompt, the brief. */
+  titled(session: string, known: { label: string; firstPrompt?: string } | undefined): string {
+    const given = this.titles.get(session)
+    return given && (!known?.label || known.label === known.firstPrompt) ? given : (known?.label ?? '')
+  }
+
+  /** A task's title as its conversation's label, until its program gives it one of its own. */
+  private entitle(run: Run, title: string): void {
+    const said = title.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, LABEL_CHARS)
+    if (!said || !run.settled) return
+    const session = run.settled
+    this.titles.set(session, said)
+    while (this.titles.size > 256) this.titles.delete(this.titles.keys().next().value!)
+    run.label = said
+    markSession(run.projectPath, session, (entry) => {
+      if (entry.label === said) return false
+      entry.label = said
+      return true
+    })
+    this.changed()
+  }
+
   /**
    * A NEW conversation for one of Kehikot's own tasks (`agent.tasks`, protocol 2.88.0): started the
    * way a container starts one — `start`, in the project's folder, with its place's doors, hooks and
@@ -2225,7 +2287,7 @@ export class Runs {
    * (`settled`) and answers that id; one not known within `waitMs` is answered by the id it was
    * opened under, which `find` also knows, and is filed when it settles.
    */
-  async startTask(projectPath: string, place: NamedPlace, brief: string, wait: { ms: number; every: number } = TASK_SETTLE, given?: string): Promise<{ session: string; run: Run } | Refusal> {
+  async startTask(projectPath: string, place: NamedPlace, brief: string, wait: { ms: number; every: number } = TASK_SETTLE, given?: string, title = ''): Promise<{ session: string; run: Run } | Refusal> {
     const root = projectRoot(projectPath)
     if (!root.ok) return { code: CLOSED.refused, why: root.error }
     this.know(root.value)
@@ -2242,6 +2304,7 @@ export class Runs {
     }
     /* Ended before it named its conversation: it did not start (protocol 2.99.0 reports that). */
     if (run.ended && !run.settled) return { code: CLOSED.failed, why: `${this.program.name} ended before it was ready for the task` }
+    this.entitle(run, title)
     return { session: run.settled ?? run.id, run }
   }
 
@@ -2526,7 +2589,8 @@ export class Runs {
     const now = await (this.options.doors ?? hostDoors)({ projectPath: run.projectPath, projectId: run.projectId, token: run.token, kehikko }).catch(() => null)
     if (!now) return null
     const had = new Set(run.doors.map((door) => door.name))
-    const has = new Set(now.map((door) => door.name))
+    /* As a session would be given them now: with this module's own (`start`). */
+    const has = new Set((withOwnDoor(now, this.host(), run.token) ?? now).map((door) => door.name))
     return { added: [...has].filter((name) => !had.has(name)), removed: [...had].filter((name) => !has.has(name)) }
   }
 
@@ -2774,6 +2838,7 @@ export class Runs {
     }
     /* The folders beside the project the person gave this project's sessions (folders.ts): writable roots beside it, as the project is. */
     const folders = able.configures ? extraFolders(settings.folders, projectPath) : []
+    const refused = able.configures ? readRefusedFolders(projectPath) : []
     const args = [
       ...(settled ? this.program.resume(settled, undefined, line) : this.program.fresh(id, undefined, asked.brief)),
       ...this.program.hookArgs(hooks),
@@ -2829,6 +2894,7 @@ export class Runs {
       state: null,
       told: null,
       turnEnd: null,
+      decision: null,
       reminder: turnReminder(),
       agents: new Map(),
       found: [],
@@ -2854,6 +2920,7 @@ export class Runs {
       token,
       doors,
       ...(folders.length ? { folders } : {}),
+      ...(refused.length ? { leftOut: refused } : {}),
       config: null,
       plugin: kit?.dir ?? null,
       owned: false,
@@ -2871,6 +2938,10 @@ export class Runs {
     if (unchecked) {
       this.log(`codex: ${settled} was resumed without asking whether it is open elsewhere — ${unchecked === 'too-old' ? 'this copy cannot be asked' : 'the asking failed'}`)
       run.screen.write(uncheckedLine(this.program.name, unchecked))
+    }
+    if (refused.length) {
+      this.log(`codex: ${settled ?? id} was started without folders on its project's list — ${refused.join(' ')}`)
+      run.screen.write(refusedLine(refused))
     }
     this.recount(projectPath)
     if (settled) this.remember(run, asked.place)
@@ -2952,7 +3023,7 @@ export class Runs {
     }
     run.asked += 1
     const known = (await this.program.sessions(run.projectPath, [run.settled])).find((one) => one.id === run.settled)
-    const label = known?.label ?? ''
+    const label = this.titled(run.settled, known)
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive })
@@ -3019,6 +3090,7 @@ export class Runs {
       ...(run.joined && !run.owned ? { background: elsewhereOf(run.joined) } : {}),
       ...(run.copyOf ? { copyOf: elsewhereOf(run.copyOf) } : {}),
       ...(run.unchecked ? { unchecked: run.unchecked } : {}),
+      ...(run.leftOut ? { leftOut: run.leftOut } : {}),
       /* The project's folder was renamed while it ran: the program still has the old one. */
       ...(run.what === 'session' && movedWord(run).moved ? movedWord(run) : {}),
       /* The person changed the project's other folders since it started: they apply when it restarts. */
@@ -3104,9 +3176,14 @@ export class Runs {
       if (at?.kehikko && 'key' in at.kehikko) place.kehikko = at.kehikko.key
       const entry = read.value.sessions[hit.id]
       const question = turnQuestion(end, { module: ID, session: hit.id })
-      this.toldAdopted.delete(hit.id)
-      this.toldAdopted.set(hit.id, {
-        id: hit.id,
+      /* A decision is its own item (`:decision`), kept through the turns that follow until the person is
+         in the conversation (`outlived`) or the agent asks a newer one; how a later turn ended is the other. */
+      const decided = end.event === DECISION_EVENT
+      const key = decided ? `${hit.id}:decision` : hit.id
+      if (decided) this.toldAdopted.delete(hit.id)
+      this.toldAdopted.delete(key)
+      this.toldAdopted.set(key, {
+        id: key,
         state: end.state,
         label: clip((end.label ?? entry?.label ?? '').replace(/\s+/g, ' ').trim() || 'Codex session', ACTIVITY_LABEL),
         ...(Object.keys(place).length > 0 ? { place } : {}),
@@ -3222,8 +3299,8 @@ export class Runs {
       } else void this.subagentDone(run, agent.id, agent.type && AGENT_TYPE.test(agent.type) ? agent.type : null)
       return true
     }
-    /* A new prompt: what the last turn was tagged with, or was about to be, is over — the person
-       answered (typed, or delivered from the Inbox), which withdraws a decision's item. */
+    /* A new prompt: what the last turn was tagged with, or was about to be, is over. A decision
+       it was waiting on is not: a typed-in report is a prompt too, and only the person answers (`answered`). */
     if (event === 'UserPromptSubmit') {
       run.told = null
       run.reminder.prompt(this.now())
@@ -3238,6 +3315,7 @@ export class Runs {
     if (event === 'Stop') {
       const told = run.told && (TURN_KINDS as readonly string[]).includes(run.told.event) ? { kind: run.told.event as TurnKind, label: run.told.label, ...(run.told.choices ? { choices: run.told.choices } : {}) } : null
       run.turnEnd = turnEnd({ told, waking: run.background > 0 ? run.background : null, folder: run.cwd || run.projectPath })
+      if (run.turnEnd.event === DECISION_EVENT) run.decision = { ...run.turnEnd, at: this.now() }
       run.told = null
       run.reminder.ended(this.now(), run.turnEnd.event === STALLED_EVENT)
     }
@@ -3390,7 +3468,7 @@ export class Runs {
    * host never closes it on its own. Going to work counts where the record is kept (`readCutOffs`).
    */
   private outlived(row: ActivityRow): boolean {
-    const session = row.id.startsWith('cut-off:') ? row.id.slice(8) : row.id.startsWith('resumed:') ? row.id.slice(8) : row.state === 'attention' && !row.id.includes(':') ? row.id : null
+    const session = row.id.startsWith('cut-off:') ? row.id.slice(8) : row.id.startsWith('resumed:') ? row.id.slice(8) : row.id.endsWith(':decision') ? row.id.slice(0, -9) : row.state === 'attention' && !row.id.includes(':') ? row.id : null
     return session !== null && this.engagedAfter(row.project, session, row.since, false)
   }
 
@@ -3553,8 +3631,17 @@ export class Runs {
         run.prompt = { chars: 0, sentAt: this.now() }
         this.become(run, 'working')
       }
+      /* The person sent what they typed: the decision it was waiting on them for is answered. */
+      if (data.includes('\r')) this.answered(run)
     }
     run.pty.write(data)
+  }
+
+  /** The person answered the session: the decision it was waiting on goes. */
+  private answered(run: Run): void {
+    if (!run.decision) return
+    run.decision = null
+    this.changed()
   }
 
   /**
@@ -3615,6 +3702,7 @@ export class Runs {
       state: null,
       told: null,
       turnEnd: null,
+      decision: null,
       reminder: turnReminder(),
       agents: new Map(),
       found: [],

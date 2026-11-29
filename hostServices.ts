@@ -74,7 +74,9 @@ export interface HostNeeds {
     running(): Promise<Running>
     find(id: string): Run | null
     told(projectPath: string, assigned?: { key: string; session: string }): void
-    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string): Promise<{ session: string } | Refusal>
+    /** The conversation an id stands for, when it is a handle `start` answered. */
+    sessionOf(asked: string): string
+    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string): Promise<{ session: string } | Refusal>
   }
   /** Where `tasks.report` goes, for a test (the host this module was started by, otherwise). */
   report?: { env?: Record<string, string | undefined>; fetch?: typeof fetch; log?: (line: string) => void }
@@ -177,19 +179,22 @@ export async function findConversations(asked: ConversationsFindParams, needs: P
 export async function bringConversation(asked: { project: string; session: string; to: ConversationPlace | null; from: ConversationPlace | null }, needs: Pick<HostNeeds, 'program' | 'runs'>): Promise<ConversationsBringResult> {
   const root = projectRoot(asked.project)
   if (!root.ok) return { outcome: 'declined', place: null, resumed: false, why: cut(root.error, LIMITS.REASON) }
-  const id = asked.session
+  /* A handle `start` answered (protocol 2.99.0) stands for the conversation it started. */
+  const id = needs.runs.sessionOf(asked.session)
   if (!needs.program.isId(id)) return { outcome: 'no-such-session', place: null, resumed: false, why: 'That is not a Codex conversation’s id.' }
   const read = readPlaces(root.value)
   if (!read.ok) return { outcome: 'declined', place: null, resumed: false, why: cut(read.error, LIMITS.REASON) }
-  const places = read.value
   const known =
-    Object.hasOwn(places.sessions, id)
-    || Object.values(places.places).some((entry) => entry.sessions.includes(id))
+    Object.hasOwn(read.value.sessions, id)
+    || Object.values(read.value.places).some((entry) => entry.sessions.includes(id))
     /* Codex's own record of it, in this project's folder (not by id alone: that lists one from anywhere). */
     || (await needs.program.sessions(root.value)).some((one) => one.id === id)
   if (!known) return { outcome: 'no-such-session', place: null, resumed: false, why: 'Codex has no conversation by that id in this project.' }
 
-  const now = homeOf(places, id)
+  /* Read again right before the write, with nothing awaited between the compare and the set. */
+  const fresh = readPlaces(root.value)
+  if (!fresh.ok) return { outcome: 'declined', place: null, resumed: false, why: cut(fresh.error, LIMITS.REASON) }
+  const now = homeOf(fresh.value, id)
   if (now !== keyOf(asked.from)) return { outcome: 'elsewhere', place: placeTo(now), resumed: false, why: '' }
   const resumed = Boolean(needs.runs.find(id))
   const to = keyOf(asked.to)
@@ -217,7 +222,7 @@ export async function bringConversation(asked: { project: string; session: strin
  * host waits: the person was told Codex did not answer while the conversation started anyway. What it
  * came to goes to the host as `tasks.report`, which says a failure in the person's Inbox.
  */
-export async function startConversation(asked: { project: string; brief: string; place: ConversationPlace | null }, needs: Pick<HostNeeds, 'runs' | 'program' | 'report'>): Promise<AgentTaskStartResult> {
+export async function startConversation(asked: { project: string; brief: string; place: ConversationPlace | null; title?: string }, needs: Pick<HostNeeds, 'runs' | 'program' | 'report'>): Promise<AgentTaskStartResult> {
   const root = projectRoot(asked.project)
   if (!root.ok) return { outcome: 'declined', session: null, why: cut(root.error, LIMITS.REASON), pending: false }
   if (needs.program.find && !needs.program.find().file) return { outcome: 'declined', session: null, why: `${needs.program.name ?? 'Codex'} is not installed on this computer.`, pending: false }
@@ -225,7 +230,7 @@ export async function startConversation(asked: { project: string; brief: string;
   return acceptTask(
     id,
     async () => {
-      const started = await needs.runs.startTask(root.value, placeFrom(asked.place), asked.brief, undefined, id)
+      const started = await needs.runs.startTask(root.value, placeFrom(asked.place), asked.brief, undefined, id, asked.title)
       return 'code' in started ? { ok: false, why: cut(started.why, LIMITS.REASON) } : { ok: true, conversation: started.session }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`codex: ${line}`)) },

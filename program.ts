@@ -644,6 +644,9 @@ export function learnSession(opened: string, session: string): void {
   while (LEARNED.size > 1024) LEARNED.delete(LEARNED.keys().next().value!)
 }
 
+/** The conversation a run's own id was said to be (`learnSession`), or null. */
+export const learnedSession = (opened: string): string | null => LEARNED.get(opened) ?? null
+
 async function settled(projectPath: string, id: string): Promise<string | null> {
   const real = LEARNED.get(id) ?? id
   return (await recordFile(projectPath, real)) ? real : null

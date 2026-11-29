@@ -5,11 +5,11 @@ import { join } from 'node:path'
 
 import { AGENT_TASKS, CONVERSATIONS_FINDER, HOST_CALLER, SERVICE_CALLER_HEADER, SERVICE_PASS_HEADER, agentTaskView, conversationsBringResult, conversationsFindResult, serviceDescriptor } from 'kehikot-module-protocol'
 
-import { BRING_PATH, FIND_PATH, START_PATH, answerHost, bringConversation, findConversations, names, placeTo, startConversation, type HostNeeds } from '../hostServices.ts'
+import { BRING_PATH, FIND_PATH, START_PATH, answerHost, bringConversation, findConversations, names, placeFrom, placeTo, startConversation, type HostNeeds } from '../hostServices.ts'
 import { CLOSED, Runs, TICKET, headless, opening, type Pty, type Run, type Viewer } from '../live.ts'
 import { MANIFEST } from '../manifest.ts'
 import { placeKey } from '../place.ts'
-import { PROGRAM, promptArg, type Program, type Recorded } from '../program.ts'
+import { PROGRAM, learnSession, promptArg, type Program, type Recorded } from '../program.ts'
 import { assign, homeOf, ignore, readPlaces } from '../record.ts'
 import { removeRollout, rolloutPath, typed } from './transcripts.ts'
 
@@ -59,6 +59,7 @@ function stubRuns(more: Partial<HostNeeds['runs']> = {}): HostNeeds['runs'] & { 
     sessions: () => [],
     running: async () => ({ known: true, active: [] }),
     find: () => null,
+    sessionOf: (asked) => asked,
     told: (projectPath, assigned) => void heard.push({ projectPath, assigned }),
     startTask: async () => ({ code: CLOSED.refused, why: 'not in this test' }),
     ...more,
@@ -153,6 +154,32 @@ describe('bring', () => {
     expect(read.ok && Object.values(read.value.places).some((entry) => entry.sessions.includes(A))).toBe(false)
   })
 
+  test('a move made while Codex is asked is not overwritten', async () => {
+    const dir = project()
+    const racing: typeof PROGRAM.sessions = async () => {
+      assign(dir, placeFrom(OTHER), A)
+      return [{ id: A, label: '', firstPrompt: '', lastPrompt: '', prs: [], next: [], lastActive: 1, cwd: dir }]
+    }
+    const said = await bringConversation({ project: dir, session: A, to: PLACE, from: null }, { program: { ...PROGRAM, sessions: racing }, runs: stubRuns() })
+    expect(said).toMatchObject({ outcome: 'elsewhere', place: OTHER })
+    const read = readPlaces(dir)
+    expect(read.ok && homeOf(read.value, A)).toBe(placeKey(placeFrom(OTHER)))
+  })
+
+  test('the handle `start` answered stands for the conversation it started, its run ended or not', async () => {
+    const dir = project()
+    const w = world()
+    await w.runs.startTask(dir, placeFrom(OTHER), 'do it', { ms: 2000, every: 5 }, OPENED, 'Do it')
+    expect(w.runs.sessionOf(OPENED)).toBe(REAL)
+    const said = await bringConversation({ project: dir, session: OPENED, to: PLACE, from: OTHER }, { program: PROGRAM, runs: w.runs })
+    expect(said).toMatchObject({ outcome: 'brought', place: PLACE })
+    const read = readPlaces(dir)
+    expect(read.ok && homeOf(read.value, REAL)).toBe(placeKey(placeFrom(PLACE)))
+    learnSession('f6666666-6666-4666-8666-666666666666', A)
+    expect(w.runs.sessionOf('f6666666-6666-4666-8666-666666666666')).toBe(A)
+    expect(w.runs.sessionOf(B)).toBe(B)
+  })
+
   test('says resumed when this module holds the conversation’s terminal', async () => {
     const dir = project()
     record(A, dir, ['fix the parser'], 1_000_000)
@@ -231,7 +258,7 @@ function world() {
       const pty = new FakePty(file, args, options)
       ptys.push(pty)
       const brief = args[0]
-      if (brief) held.set(options.cwd, [{ id: REAL, label: brief.split('\n')[0]!, lastActive: 1_000_000 }])
+      if (brief) held.set(options.cwd, [{ id: REAL, label: brief.split('\n')[0]!, firstPrompt: brief.split('\n')[0]!, lastActive: 1_000_000 }])
       return pty
     },
   })
@@ -260,6 +287,25 @@ describe('start', () => {
     expect(w.runs.watchOne({ what: 'watch', session: A, cols: 100, rows: 30 }, new Watcher())).toMatchObject({ code: CLOSED.refused })
   })
 
+  test('its title is its label, kept over its first prompt, the brief', async () => {
+    const dir = project()
+    const w = world()
+    await w.runs.startTask(dir, placeFrom(PLACE), 'Adopt !4721', { ms: 2000, every: 5 }, undefined, 'Parser task')
+    const label = () => {
+      const read = readPlaces(dir)
+      return read.ok ? read.value.sessions[REAL]?.label : null
+    }
+    expect(label()).toBe('Parser task')
+    const run = w.runs.find(REAL)!
+    expect(run.label).toBe('Parser task')
+    await w.runs.settle(run)
+    expect([run.label, label()]).toEqual(['Parser task', 'Parser task'])
+    /* A title the program gives is its own, and is what it is called. */
+    expect(w.runs.titled(REAL, { label: 'Own title', firstPrompt: 'Adopt !4721' })).toBe('Own title')
+    expect(w.runs.titled(REAL, { label: 'Adopt !4721', firstPrompt: 'Adopt !4721' })).toBe('Parser task')
+    expect(w.runs.titled(A, { label: 'x', firstPrompt: 'x' })).toBe('x')
+  })
+
   test('the service accepts at once, then starts it and reports the conversation’s id; a null place is the project itself', async () => {
     const dir = project()
     const w = world()
@@ -270,16 +316,16 @@ describe('start', () => {
       reported(JSON.parse(String(init?.body)).params)
       return Response.json({ ok: true, data: { outcome: 'told', why: '' } })
     }) as unknown as typeof globalThis.fetch
-    const said = await startConversation({ project: dir, brief: 'do the thing', place: null }, {
+    const said = await startConversation({ project: dir, brief: 'do the thing', place: null, title: 'The thing' }, {
       program: { ...PROGRAM, find: () => ({ file: '/fake/bin/codex', looked: [], usual: [] }), newId: () => 'h-0000' },
-      runs: { ...stubRuns(), startTask: async (projectPath, place, brief) => ((asked = { projectPath, place, brief }), w.runs.startTask(projectPath, place, brief, { ms: 2000, every: 5 })) },
+      runs: { ...stubRuns(), startTask: async (projectPath, place, brief, _wait, _id, title) => ((asked = { projectPath, place, brief, title }), w.runs.startTask(projectPath, place, brief, { ms: 2000, every: 5 })) },
       report: { env: { KEHIKOT_HOST: 'http://127.0.0.1:4170' }, fetch, log: () => {} },
     })
     /* Accepted before anything is started (protocol 2.99.0). */
     expect(said).toEqual({ outcome: 'started', session: 'h-0000', why: '', pending: true })
     expect(asked).toBeNull()
     expect(await report).toEqual({ session: 'h-0000', conversation: REAL, outcome: 'started', why: '' })
-    expect(asked).toEqual({ projectPath: dir, place: { epic: null, parts: [], kehikko: null }, brief: 'do the thing' })
+    expect(asked).toEqual({ projectPath: dir, place: { epic: null, parts: [], kehikko: null }, brief: 'do the thing', title: 'The thing' })
   })
 
   test('the service declines at once when Codex is not installed', async () => {
