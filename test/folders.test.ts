@@ -84,6 +84,23 @@ describe('which folders a session may be given', () => {
     }
   })
 
+  test('a file or a folder a variable names under the home folder’s sign is refused with the folder that holds it', () => {
+    const home = folder('home')
+    mkdirSync(join(home, 'work', 'vibe'), { recursive: true })
+    mkdirSync(join(home, 'data'))
+    expect(folderIssue(join(home, 'work'), { exists: true, home })).toBeNull()
+    expect(folderIssue(join(home, 'data'), { exists: true, home })).toBeNull()
+    try {
+      process.env.VIBE_SESSION_LOGGING__SAVE_DIR = '~/work/vibe'
+      process.env.OPENCODE_DB = join(home, 'data', 'opencode.db')
+      expect(folderIssue(join(home, 'work'), { exists: true, home })).toContain('where your keys or accounts are kept')
+      expect(folderIssue(join(home, 'data'), { exists: true, home })).toContain('where your keys or accounts are kept')
+    } finally {
+      delete process.env.VIBE_SESSION_LOGGING__SAVE_DIR
+      delete process.env.OPENCODE_DB
+    }
+  })
+
   test('a link to one, a link that is one, and another spelling of its letters are refused all the same', () => {
     const real = folder('dotfiles')
     const home = folder('home')

@@ -38,7 +38,7 @@ const AGENTS = [
   '.agents',
 ]
 /** Where those programs keep the same when an environment variable moves it, and the folder in it that is theirs. */
-const MOVED = [['CLAUDE_CONFIG_DIR', ''], ['CODEX_HOME', ''], ['VIBE_HOME', ''], ['OPENCODE_CONFIG_DIR', ''], ['XDG_CONFIG_HOME', 'opencode'], ['XDG_DATA_HOME', 'opencode'], ['XDG_STATE_HOME', 'opencode'], ['XDG_CACHE_HOME', 'opencode']] as const
+const MOVED = [['CLAUDE_CONFIG_DIR', ''], ['CODEX_HOME', ''], ['VIBE_HOME', ''], ['VIBE_SESSION_LOGGING__SAVE_DIR', ''], ['OPENCODE_CONFIG_DIR', ''], ['OPENCODE_CONFIG', ''], ['OPENCODE_DB', ''], ['XDG_CONFIG_HOME', 'opencode'], ['XDG_DATA_HOME', 'opencode'], ['XDG_STATE_HOME', 'opencode'], ['XDG_CACHE_HOME', 'opencode']] as const
 
 /** Compared without its case on a Mac, whose disk does not tell `~/.Claude` from `~/.claude`. */
 const cased = (path: string): string => (process.platform === 'darwin' ? path.toLowerCase() : path)
@@ -54,7 +54,7 @@ const tidy = (path: string): string => normalize(path).replace(/(.)\/+$/, '$1')
 /** Every folder that holds keys or accounts: as it is spelled and, where one is a link, where it leads. Only its own path is looked at, never what is in it. */
 function secretsOf(home: string): string[] {
   const moved = MOVED.flatMap(([name, inside]) => {
-    const at = process.env[name]
+    const at = process.env[name]?.replace(/^~(?=\/)/, home)
     return at && isAbsolute(at) ? [tidy(inside ? `${at}${sep}${inside}` : at)] : []
   })
   return [...[...KEYS, ...AGENTS].map((one) => `${home}${sep}${one}`), ...moved].flatMap((one) => {
