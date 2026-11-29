@@ -172,6 +172,8 @@ export interface Program {
   /** The `-c` arguments that give one process these hooks, and trust exactly them. */
   hookArgs(groups: readonly HookGroup[]): string[]
   signal(event: string): State | null
+  /** Enter right after a backslash is a new line of the prompt and sends nothing. Absent: it sends. */
+  escapedEnter?: true
   active(file: string, env?: NodeJS.ProcessEnv): Promise<Running>
 }
 
