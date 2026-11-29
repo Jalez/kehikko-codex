@@ -21,13 +21,13 @@ import { readSpace, type SpaceStep } from './spaces.ts'
 import { cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { StatusReader } from './status.ts'
 import { PROGRAM, TELLS, headOf, home, learnSession, recordFile, sessionName, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, tokenFor, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { CONTEXT_EVENTS, GUARD_MATCHER, GUARD_TIMEOUT, contextScriptIn, guardScriptIn, filesFor, removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { WorkQueueLookup, askedProviders, type FindProviders } from './workQueue.ts'
 import { sessionFlags } from './settings.ts'
-import { extraFolders, folderFlags, sameFolders } from './folders.ts'
+import { extraFolders, folderFlags, refusedLine, sameFolders } from './folders.ts'
 import { configDirOf, doorArgs, freshToken, hostDoors, onStartingHost, withOwnDoor, hostPlace, type DoorsAsked, type HostPlace, type SessionDoor } from './doorConfig.ts'
 import { readPlaceKey } from './place.ts'
 import { AGENT_ID, AGENT_TYPE, FOUND_MOST, isResearch, subagentTask, type Found, type Told } from './research.ts'
@@ -711,6 +711,8 @@ export interface Run {
    * the session restarts" compares against. Absent for a run started with none.
    */
   folders?: string[]
+  /** Why folders on the project's list were not given to it when it was started (folders.ts `refusedFolders`). */
+  refused?: string[]
   /** Its `--mcp-config` file, removed when the process ends. */
   config: string | null
   /** Its own folder (`sessionKit` in skills.ts: its skills and its context hook), removed when the process ends. */
@@ -2774,6 +2776,7 @@ export class Runs {
     }
     /* The folders beside the project the person gave this project's sessions (folders.ts): writable roots beside it, as the project is. */
     const folders = able.configures ? extraFolders(settings.folders, projectPath) : []
+    const refused = able.configures ? readRefusedFolders(projectPath) : []
     const args = [
       ...(settled ? this.program.resume(settled, undefined, line) : this.program.fresh(id, undefined, asked.brief)),
       ...this.program.hookArgs(hooks),
@@ -2854,6 +2857,7 @@ export class Runs {
       token,
       doors,
       ...(folders.length ? { folders } : {}),
+      ...(refused.length ? { refused } : {}),
       config: null,
       plugin: kit?.dir ?? null,
       owned: false,
@@ -2871,6 +2875,10 @@ export class Runs {
     if (unchecked) {
       this.log(`codex: ${settled} was resumed without asking whether it is open elsewhere — ${unchecked === 'too-old' ? 'this copy cannot be asked' : 'the asking failed'}`)
       run.screen.write(uncheckedLine(this.program.name, unchecked))
+    }
+    if (refused.length) {
+      this.log(`codex: ${settled ?? id} was started without folders on its project's list — ${refused.join(' ')}`)
+      run.screen.write(refusedLine(refused))
     }
     this.recount(projectPath)
     if (settled) this.remember(run, asked.place)
@@ -3019,6 +3027,7 @@ export class Runs {
       ...(run.joined && !run.owned ? { background: elsewhereOf(run.joined) } : {}),
       ...(run.copyOf ? { copyOf: elsewhereOf(run.copyOf) } : {}),
       ...(run.unchecked ? { unchecked: run.unchecked } : {}),
+      ...(run.refused ? { refused: run.refused } : {}),
       /* The project's folder was renamed while it ran: the program still has the old one. */
       ...(run.what === 'session' && movedWord(run).moved ? movedWord(run) : {}),
       /* The person changed the project's other folders since it started: they apply when it restarts. */

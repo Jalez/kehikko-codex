@@ -273,8 +273,10 @@ say it again, and `read_messages` keeps it as history.
   make a command that would leave the sandbox fail. The one thing that reaches past the project is
   the person's own **Other folders sessions may work in**: one `--add-dir <folder>` each, which
   Codex makes writable beside the project as the project is. A folder must exist; `/`, the home
-  folder or one holding it, wide roots, system folders and `~/.codex`, `~/.claude`, `~/.gemini`,
-  `~/.ssh` and the like are refused (`folders.ts`). An agent cannot change the list, and it applies
+  folder or one holding it, wide roots, system folders, `~/.ssh` and the like, and the home, settings
+  and data folder of every agent program there is a module for (Claude Code, Codex, Antigravity, Vibe,
+  OpenCode) are refused, and a folder holding one (`folders.ts`, the same in the modules with the
+  setting). One saved before it was refused is left out when a session starts, and said. An agent cannot change the list, and it applies
   when a session starts or restarts.
   And a task Kehikot itself starts (`agent.tasks`, below): its brief is that new conversation's
   first prompt, asked only by the host's server with a pass the host vouches for.

@@ -280,6 +280,7 @@ describe('the words for a session that is open somewhere else', () => {
 
   test('a session on screen says what it is when it is not simply this module’s own', () => {
     expect(standingWords(undefined, 'Codex', NOW)).toBeNull()
+    expect(standingWords({ refused: ['/x is refused.'] }, 'it', NOW)).toEqual({ word: 'folders left out', means: 'Not given to this session: /x is refused.' })
     expect(standingWords({}, 'Codex', NOW)).toBeNull()
     const copy = standingWords({ copyOf: terminal }, 'Codex', NOW)
     expect(copy?.word).toBe('also open')

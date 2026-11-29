@@ -3618,6 +3618,26 @@ describe('the project’s other folders (“Other folders sessions may work in�
     expect(args.join(' ')).not.toMatch(/dangerously|--sandbox|approve-for-me/)
   })
 
+  test('a refused folder that was saved is left out, and said: in the terminal, the log and to the page', async () => {
+    const dir = project()
+    const one = project()
+    const secret = join(process.env.HOME!, '.claude', 'x')
+    const { ok, value } = writeSettings(dir, { ...readSettings(dir), folders: [one] }) as { ok: true; value: object }
+    expect(ok).toBe(true)
+    /* As a module before the list refused it, or a hand, left it in the file. */
+    writeFileSync(join(dir, '.kehikot', 'codex', 'settings.json'), JSON.stringify({ ...value, folders: [one, secret] }))
+    const w = world({ configures: true })
+    const viewer = new Watcher()
+    const run = (await w.runs.open(ask(dir, null), viewer)) as Run
+    await settle()
+    expect(run.folders).toEqual([one])
+    expect(w.ptys[0]!.args.join(' ')).not.toContain(secret)
+    const why = `${secret} is where your keys or accounts are kept; sessions are not given it.`
+    expect(viewer.said[0]).toMatchObject({ refused: [why] })
+    expect(viewer.out).toContain(why)
+    expect(w.logged.some((line) => line.includes(why))).toBe(true)
+  })
+
   test('none when none are set, and none for a copy that takes no per-run configuration', async () => {
     const dir = project()
     const w = world({ configures: true })
