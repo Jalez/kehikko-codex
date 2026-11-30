@@ -309,7 +309,10 @@ not handed a request's headers:
 - `POST /api/conversations/bring`: `$kehikot-here`'s writes (`assign`, its token, the pages told;
   `disconnect` for no place), only when the conversation is filed under `from` now.
 - `POST /api/tasks/start` (`agent.tasks`): a new conversation started as a container starts one,
-  `codex <brief>`, filed under the place when Codex names it. `/app?session=<id>` shows that one
+  `codex <brief>`, filed under the place when Codex names it. Codex holds the brief through whatever
+  it asks first (whether to trust the folder) and nothing is typed into that. It is started when
+  Codex's hooks named the conversation or reported a turn; a task not taken within two minutes, or by a
+  Codex whose hooks are off, is reported as failed with what to do, and its session stays open. `/app?session=<id>` shows that one
   running conversation alone (`watch` in the opening frame: attached to, never started).
 
 ## Layout

@@ -118,7 +118,7 @@ test('meets the agent-module conformance', async () => {
       start: startThroughTheDoor,
       program: async (behaviour) => standIn(behaviour),
     },
-    /* A started task is reported once Codex names its conversation, or after TASK_SETTLE (20 s). */
+    /* A started task is reported once Codex has taken its brief: here, as soon as it booted or ended. */
     reportWithinMs: 30_000,
   })
 }, 90_000)
