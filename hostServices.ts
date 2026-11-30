@@ -218,8 +218,8 @@ export async function bringConversation(asked: { project: string; session: strin
  * A new conversation fed the brief, filed under the place: its id, which `find` and `bring` know too.
  * Answered at once (protocol 2.99.0): declined when the folder is no project or Codex is not installed,
  * else ACCEPTED under the id the conversation's run will have, and Codex is started after the answer —
- * it boots, and is waited for until it names the conversation (up to 20 s), which was longer than the
- * host waits: the person was told Codex did not answer while the conversation started anyway. What it
+ * it boots, and is waited for until it has the brief (`TASK_SETTLE`), longer than the host waits: the
+ * person was told Codex did not answer while the conversation started anyway. What it
  * came to goes to the host as `tasks.report`, which says a failure in the person's Inbox.
  */
 export async function startConversation(asked: { project: string; brief: string; place: ConversationPlace | null; title?: string }, needs: Pick<HostNeeds, 'runs' | 'program' | 'report'>): Promise<AgentTaskStartResult> {

@@ -20,8 +20,13 @@
  * then each change.
  *   /mcp <server> <tool>   calls that door's tool, as Codex would
  *   /exit                  ends
+ *
+ * STANDIN_TRUST=1: a folder it does not trust until a person says so, as the real one: it asks before
+ * it draws, reports, names a conversation or takes a prompt. An empty line or `1` is yes; anything else
+ * ends it. Every line the QUESTION read is kept in `$CODEX_HOME/trust-heard`, so a test sees what was
+ * typed into it.
  */
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, appendFileSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, appendFileSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -56,6 +61,30 @@ const rest: string[] = []
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '-c') configs.push(argv[++i] ?? '')
   else rest.push(argv[i]!)
+}
+
+/* What is typed, read once for the question and the prompt alike. */
+const typed = process.stdin[Symbol.asyncIterator]()
+let buffer = ''
+if (process.env.STANDIN_TRUST) {
+  const trusted = join(home, `trusted${realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-')}`)
+  if (!existsSync(trusted)) {
+    out('Do you trust the contents of this directory? 1. Yes, continue  2. No, quit\n')
+    let at: number
+    while ((at = buffer.search(/[\r\n]/)) < 0) {
+      const next = await typed.next()
+      if (next.done) process.exit(1)
+      buffer += String(next.value)
+    }
+    const answer = buffer.slice(0, at)
+    buffer = buffer.slice(at + 1)
+    appendFileSync(join(home, 'trust-heard'), `${answer}\n`)
+    if (answer !== '' && answer !== '1') {
+      out('stand-in codex: not trusted\n')
+      process.exit(1)
+    }
+    writeFileSync(trusted, '')
+  }
 }
 
 /* What the module's `-c` values say: hooks, their trust, and doors. Parsed for the shapes it writes. */
@@ -215,11 +244,10 @@ process.on('exit', () => {
   if (session) rmSync(join(home, 'thread-writer-locks', `${session}.lock`), { force: true })
 })
 
-let buffer = ''
 out('> ')
 /* Its first draw. */
 report(reported ? reported.match(/state=([a-z]+)/)![1]! : 'idle')
-for await (const chunk of process.stdin) {
+for await (const chunk of { [Symbol.asyncIterator]: () => typed }) {
   buffer += String(chunk)
   let at: number
   while ((at = buffer.search(/[\r\n]/)) >= 0) {

@@ -222,8 +222,13 @@ const UNTOUCHED_GRACE = 20_000
  * `KEHIKOT_CODEX_QUIET_MS` moves it; it is not a limit anybody can run into.
  */
 export const QUIET_REST = Math.max(1_000, Math.trunc(Number(process.env.KEHIKOT_CODEX_QUIET_MS) || 30 * 60_000))
-/** How long `startTask` waits for Codex to name a new task's conversation, and how often it looks. */
-export const TASK_SETTLE = { ms: 20_000, every: 400 }
+/**
+ * How long `startTask` waits for Codex to take a new task's brief, and how often it looks. Two minutes:
+ * a computer full of builds takes Codex well past the 20 s this was to boot, and a start called failed
+ * too early is started again while the first one works. Still bounded, for somebody is to be told that
+ * Codex asks something, and far under the hour the host keeps a task for its report.
+ */
+export const TASK_SETTLE = { ms: 120_000, every: 400 }
 /** The size a task's conversation starts at, before anybody views it: a view resizes it. */
 const TASK_COLS = 120
 const TASK_ROWS = 40
@@ -608,6 +613,10 @@ export interface Run {
   label: string
   /** How many times the program has been asked what this session is called. Bounded: some never have a first prompt. */
   asked: number
+  /** Started with a task's brief on its command line (`Opening.brief`): Codex holds it until it takes it, and it ends with the process. */
+  briefed?: true
+  /** That task's title: its conversation's label once Codex names it (`settle`). */
+  title?: string
   /** Whether a person has typed anything into it. The emulator's own replies do not count (see `input.ts`). */
   touched: boolean
   /** When the program last printed, a person last typed, or the last person looked away: what `QUIET_REST` counts from when nothing is known. */
@@ -2301,19 +2310,11 @@ export class Runs {
   }
 
   /** A task's title as its conversation's label, until its program gives it one of its own. */
-  private entitle(run: Run, title: string): void {
+  private entitle(session: string, title: string): void {
     const said = title.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, LABEL_CHARS)
-    if (!said || !run.settled) return
-    const session = run.settled
+    if (!said) return
     this.titles.set(session, said)
     while (this.titles.size > 256) this.titles.delete(this.titles.keys().next().value!)
-    run.label = said
-    markSession(run.projectPath, session, (entry) => {
-      if (entry.label === said) return false
-      entry.label = said
-      return true
-    })
-    this.changed()
   }
 
   /**
@@ -2321,9 +2322,16 @@ export class Runs {
    * way a container starts one — `start`, in the project's folder, with its place's doors, hooks and
    * skills — with `brief` as its first prompt, and filed under `place` by `settle` (`born`) like any
    * conversation started at a place. Nobody is looking at it yet: the host frames its view
-   * (`watch`). Codex chooses a conversation's id when its first prompt arrives, so this waits for it
-   * (`settled`) and answers that id; one not known within `waitMs` is answered by the id it was
-   * opened under, which `find` also knows, and is filed when it settles.
+   * (`watch`).
+   *
+   * The brief is the first prompt on the command line. Codex may ask the person something before it
+   * takes one (whether to trust the folder), and it is Codex that holds the brief until then and takes it
+   * once: nothing is typed here, so nothing is ever typed into that question. It has the brief when its
+   * hooks named the conversation and Codex recorded it, or reported a turn (`hadTurn`). Not what it says
+   * on its terminal (status.ts), which says `working` for more than a turn. One that has not within the
+   * wait is a failure, in words, and goes on running for the person to answer; one that ends first (answered
+   * no, this module stopping) takes the brief with it. A Codex whose hooks are off says neither, and its
+   * task is a failure that says so.
    */
   async startTask(projectPath: string, place: NamedPlace, brief: string, wait: { ms: number; every: number } = TASK_SETTLE, given?: string, title = ''): Promise<{ session: string; run: Run } | Refusal> {
     const root = projectRoot(projectPath)
@@ -2333,17 +2341,20 @@ export class Runs {
     const id = given ?? this.program.newId()
     const run = await this.start(root.value, id, { what: 'session', projectPath: root.value, place, session: null, unwatched: true, cols: TASK_COLS, rows: TASK_ROWS, brief })
     if ('code' in run) return run
+    run.title = title
     this.log(`codex: started ${id} for a task Kehikot asked for, in ${root.value}`)
-    const until = Date.now() + wait.ms
-    while (!run.settled && !run.ended) {
+    const until = this.now() + wait.ms
+    for (;;) {
+      const ended = run.ended
       await this.settle(run).catch(() => {})
-      if (run.settled || run.ended || Date.now() >= until) break
+      if (hadTurn(run)) return { session: run.settled ?? run.id, run }
+      if (ended) return { code: CLOSED.failed, why: `${this.program.name} ended before it took the task. Start the task again.` }
+      if (this.now() >= until) break
       await new Promise((done) => setTimeout(done, wait.every))
     }
-    /* Ended before it named its conversation: it did not start (protocol 2.99.0 reports that). */
-    if (run.ended && !run.settled) return { code: CLOSED.failed, why: `${this.program.name} ended before it was ready for the task` }
-    this.entitle(run, title)
-    return { session: run.settled ?? run.id, run }
+    this.log(`codex: ${id} has not said within ${Math.round(wait.ms / 1000)} s that it took its task`)
+    if (run.secret === null) return { code: CLOSED.failed, why: `This ${this.program.name} does not tell Kehikot what it does (its hooks are off), so it is not known whether it took the task. Open the conversation and look before starting it again.` }
+    return { code: CLOSED.failed, why: `${this.program.name} has not said that it took the task. It may be asking you something first, such as whether to trust this folder: open the conversation and answer it, and the task is then given, once. If it ends first, start the task again.` }
   }
 
   /** A view of a conversation this module runs, by its id: attached to, never started (`agent.tasks`' view). */
@@ -2974,6 +2985,7 @@ export class Runs {
       key: placeKey(asked.place),
       label: '',
       asked: 0,
+      ...(!settled && asked.brief ? { briefed: true as const } : {}),
       touched: false,
       stirredAt: this.now(),
       printedAt: this.now(),
@@ -3110,6 +3122,8 @@ export class Runs {
       for (const viewer of run.viewers) viewer.say({ exists: true, session: run.settled })
     }
     run.asked += 1
+    if (run.title) this.entitle(run.settled, run.title)
+    delete run.title
     const known = (await this.program.sessions(run.projectPath, [run.settled])).find((one) => one.id === run.settled)
     const label = this.titled(run.settled, known)
     if (run.place) {
@@ -3703,6 +3717,8 @@ export class Runs {
          session that is done: putting it away would kill that work. It goes on being kept until the
          program says otherwise — its next turn ends with the count — or a person ends it. */
       if (run.background > 0) continue
+      /* A task's conversation that has not taken its brief is asking the person something first: ended, the brief goes with it. */
+      if (run.briefed && !hadTurn(run)) continue
       const finished = run.state === 'finished'
       const quietFor = this.now() - (finished ? Math.max(run.stateSince, run.attendedAt) : run.stirredAt)
       if (quietFor < this.quiet) continue
@@ -3720,7 +3736,8 @@ export class Runs {
     run.viewers.delete(viewer)
     run.joining.delete(viewer)
     if (run.looking.delete(viewer) && run.looking.size === 0) this.left(run)
-    if (run.what !== 'session' || run.ended || run.viewers.size + run.joining.size > 0 || run.touched || run.settled || run.idle) return
+    /* Never one started with a task's brief: it holds that, whether or not it has been recorded yet. */
+    if (run.what !== 'session' || run.ended || run.viewers.size + run.joining.size > 0 || run.touched || run.settled || run.briefed || run.idle) return
     run.idle = setTimeout(() => {
       run.idle = null
       if (run.ended || run.viewers.size + run.joining.size > 0 || run.touched) return

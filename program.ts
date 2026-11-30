@@ -33,9 +33,10 @@ import { personEnv } from 'kehikot-module-protocol/serve'
  *
  * ## What is never here
  *
- * A prompt of anybody's but the person's: the person types. The one sentence this module ever
- * sends is its own, fixed, to a conversation a restart cut off mid-turn, when the person opens it
- * again, behind a setting they can turn off (`RESUME_LINE` in live.ts). And no flag that widens
+ * A prompt of anybody's but the person's: the person types. What this module sends by itself is its
+ * own fixed sentence to a conversation a restart cut off mid-turn, when the person opens it again,
+ * behind a setting they can turn off (`RESUME_LINE` in live.ts), and the brief of a task Kehikot
+ * starts (`startTask`), as the first prompt of the conversation started for it. And no flag that widens
  * what the program may do: nothing about the sandbox, approvals, the model or features. A session
  * opened here has exactly the permissions `codex` would have in any terminal in that folder.
  *
@@ -43,7 +44,7 @@ import { personEnv } from 'kehikot-module-protocol/serve'
  *
  *     codex --help                                     once per binary: which flags and commands it has
  *     codex features list                              once per binary: whether its hooks are on
- *     codex [-c <hook>…] [-c <door>…] [--add-dir <folder>…]                  a new session
+ *     codex [<brief>] [-c <hook>…] [-c <door>…] [--add-dir <folder>…]        a new session
  *     codex resume <uuid> [<line>] [-c <hook>…] [-c <door>…] [--add-dir <folder>…]   a session nothing else holds
  *     lsof -F pn <lock files>                          which process holds which conversation: reads
  *
