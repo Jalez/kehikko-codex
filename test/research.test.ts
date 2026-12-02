@@ -21,8 +21,11 @@ describe('the event', () => {
     expect(RESEARCH_LINE).toContain('subagent')
     const skill = await Bun.file(join(import.meta.dir, '..', 'plugin', 'skills', 'kehikot-here', 'SKILL.md')).text()
     expect(skill).toContain('tell_finished({ event: "research-complete", label })')
-    /* The contract for how a turn ends (protocol 2.55.0). */
-    expect(skill).toContain('tell_finished({ event: "needs-decision", label, choices })')
+    /* The contract for how a turn ends (protocol 2.55.0); since 2.120.0 asked in the reply, answered here, without choices. */
+    expect(skill).toContain('tell_finished({ event: "needs-decision", label })')
+    expect(skill).toContain('ending with the question on its own line')
+    expect(skill).not.toContain('choices')
+    expect(skill).not.toContain('answer it from Kehikot')
   })
 })
 

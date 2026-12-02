@@ -13,6 +13,8 @@ mock.module('../src/view/terminal-view.tsx', () => ({
     handed.push(props.target)
     return <div data-terminal />
   },
+  /* Go to it's key gate (protocol 2.120.0): its own behaviour is the agent kit's `releaseGate`, tested there. */
+  keyGate: { arm: () => {}, pass: () => true },
 }))
 
 const { App, taskSession } = await import('../src/app.tsx')
