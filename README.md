@@ -80,9 +80,16 @@ framing it: a session belongs to a project, and only a host says which.
   has not had on screen since: never an empty conversation at its prompt, and the line goes when it
   is answered, opened or ended (`needsYou` in live.ts, the same rule as the Claude module's).
 - **How a turn ended** (protocol 2.55.0, `turnEnd`, applied at `Stop`): `tell_finished({ event:
-  "needs-decision", label, choices })` is an `attention` item with the question and its choices on it,
-  answerable from the Inbox (the answer is typed into the conversation as the person's message, and
-  the prompt it makes withdraws the item); `"done"` or `"research-complete"` is `done`; anything else
+  "needs-decision", label })`, the question asked in the agent's reply, is an `attention` item with the
+  question's words and the session on it (protocol 2.120.0: no choices; `choices` from a cached tool
+  list is ignored and said so). The Inbox notifies; the person answers in the conversation, and the
+  prompt they type withdraws the item. An answer sent from an older Inbox is an ordinary stored message
+  and is still delivered once. **Go to it** (`opened.go`): once the conversation is on screen the page
+  lands on the question (`kehikot-agent-kit/page/land-on`): the foot of the screen for a question Codex
+  draws now, else the decision's last line searched for in the scrollback; not found, it says
+  "Opened the conversation; the question is further up." It answers the host once (`land`), and from
+  the press until a key is let go a held key's repeats reach no session (`keyGate`). Nothing is typed.
+  `"done"` or `"research-complete"` is `done`; anything else
   is `attention`, "Stopped without finishing" — but the plain finished item when the person had it on
   screen, or pressed Esc (`Interrupt`). Not ported from the Claude module, because Codex 0.164.0 offers
   no hook for them: a refused action (no `PermissionDenied` event in `TELLS`), a pause for background
