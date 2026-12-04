@@ -83,13 +83,21 @@ export function typedNotice(said: string): boolean {
  * module's own (`except`) is not the person. Negative infinity for none.
  */
 export function lastPrompt(text: string, except: readonly string[] = []): number {
-  let last = Number.NEGATIVE_INFINITY
+  return lastPromptSaid(text, except)?.at ?? Number.NEGATIVE_INFINITY
+}
+
+/**
+ * The person's last prompt and when they said it, by the same rule as `lastPrompt`: what a step's record
+ * says they said (stepRecord.ts), as a summary line made there. Null for none.
+ */
+export function lastPromptSaid(text: string, except: readonly string[] = []): { at: number; words: string } | null {
+  let last: { at: number; words: string } | null = null
   for (const row of rows(text)) {
     if (row.type !== 'event_msg' || row.payload?.type !== 'item_completed' || row.payload.item?.type !== 'UserMessage') continue
     const words = said(row).trim()
     if (!words || isResumeLine(words) || typedNotice(words) || except.some((line) => words === line)) continue
     const at = timeOf(row)
-    if (Number.isFinite(at) && at > last) last = at
+    if (Number.isFinite(at) && (last === null || at > last.at)) last = { at, words }
   }
   return last
 }
