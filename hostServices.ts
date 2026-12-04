@@ -2,9 +2,12 @@ import {
   CONVERSATION_MATCHES,
   LIMITS,
   agentTaskStartParams,
+  agentTaskStopParams,
   conversationsBringParams,
   conversationsFindParams,
   type AgentTaskStartResult,
+  type AgentTaskStopResult,
+  type TaskStep,
   type ConversationCandidate,
   type ConversationMatch,
   type ConversationPlace,
@@ -59,7 +62,9 @@ import { assign, disconnect, homeOf, projectRoot, readPlaces, recordedIds, token
 export const FIND_PATH = '/api/conversations/find'
 export const BRING_PATH = '/api/conversations/bring'
 export const START_PATH = '/api/tasks/start'
-const PATHS = new Set([FIND_PATH, BRING_PATH, START_PATH])
+/** `agent.tasks`'s `stop` (protocol 2.122.0; asked for a module since 2.125.0): a task's conversation is stopped as on a person's End. */
+export const STOP_PATH = '/api/tasks/stop'
+const PATHS = new Set([FIND_PATH, BRING_PATH, START_PATH, STOP_PATH])
 
 /** A brief is up to 32 000 characters, and JSON may spell each in six bytes. */
 const MOST = 256 * 1024
@@ -76,7 +81,9 @@ export interface HostNeeds {
     told(projectPath: string, assigned?: { key: string; session: string }): void
     /** The conversation an id stands for, when it is a handle `start` answered. */
     sessionOf(asked: string): string
-    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string): Promise<{ session: string } | Refusal>
+    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string, step?: TaskStep): Promise<{ session: string } | Refusal>
+    /** Stop a task started here (`Runs.stopTask`): by the id `start` answered, or the conversation's. */
+    stopTask(session: string): AgentTaskStopResult
   }
   /** Where `tasks.report` goes, for a test (the host this module was started by, otherwise). */
   report?: { env?: Record<string, string | undefined>; fetch?: typeof fetch; log?: (line: string) => void }
@@ -222,7 +229,7 @@ export async function bringConversation(asked: { project: string; session: strin
  * person was told Codex did not answer while the conversation started anyway. What it
  * came to goes to the host as `tasks.report`, which says a failure in the person's Inbox.
  */
-export async function startConversation(asked: { project: string; brief: string; place: ConversationPlace | null; title?: string }, needs: Pick<HostNeeds, 'runs' | 'program' | 'report'>): Promise<AgentTaskStartResult> {
+export async function startConversation(asked: { project: string; brief: string; place: ConversationPlace | null; title?: string; step?: TaskStep }, needs: Pick<HostNeeds, 'runs' | 'program' | 'report'>): Promise<AgentTaskStartResult> {
   const root = projectRoot(asked.project)
   if (!root.ok) return { outcome: 'declined', session: null, why: cut(root.error, LIMITS.REASON), pending: false }
   if (needs.program.find && !needs.program.find().file) return { outcome: 'declined', session: null, why: `${needs.program.name ?? 'Codex'} is not installed on this computer.`, pending: false }
@@ -230,7 +237,7 @@ export async function startConversation(asked: { project: string; brief: string;
   return acceptTask(
     id,
     async () => {
-      const started = await needs.runs.startTask(root.value, placeFrom(asked.place), asked.brief, undefined, id, asked.title)
+      const started = await needs.runs.startTask(root.value, placeFrom(asked.place), asked.brief, undefined, id, asked.title, asked.step)
       return 'code' in started ? { ok: false, why: cut(started.why, LIMITS.REASON) } : { ok: true, conversation: started.session }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`codex: ${line}`)) },
@@ -258,6 +265,12 @@ export async function answerHost(
     const asked = conversationsBringParams.safeParse(body ?? {})
     if (!asked.success) return json(400, { ok: false, error: 'That is not what bring takes: { project, session, to, from }.' })
     return json(200, await bringConversation(asked.data, needs))
+  }
+  if (path === STOP_PATH) {
+    const asked = agentTaskStopParams.safeParse(body ?? {})
+    if (!asked.success) return json(400, { ok: false, error: 'That is not what stop takes: { project, session, why }.' })
+    const said = needs.runs.stopTask(asked.data.session)
+    return json(200, { outcome: said.outcome, why: cut(said.why, LIMITS.REASON) })
   }
   const asked = agentTaskStartParams.safeParse(body ?? {})
   if (!asked.success) return json(400, { ok: false, error: 'That is not what start takes: { project, brief, place, title }.' })

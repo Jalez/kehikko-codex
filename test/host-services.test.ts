@@ -62,6 +62,7 @@ function stubRuns(more: Partial<HostNeeds['runs']> = {}): HostNeeds['runs'] & { 
     sessionOf: (asked) => asked,
     told: (projectPath, assigned) => void heard.push({ projectPath, assigned }),
     startTask: async () => ({ code: CLOSED.refused, why: 'not in this test' }),
+    stopTask: () => ({ outcome: 'gone', why: '' }),
     ...more,
   }
 }
