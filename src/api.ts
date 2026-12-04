@@ -14,7 +14,17 @@ export interface Told {
   changes: { at: number; text: string }[]
 }
 
+/** Where one conversation is, as `/api/task` says it (protocol 2.121.0): running here, or kept at a place of a project. */
+export type TaskAt =
+  | { running: true }
+  | { running: false; projectPath: string; place: { epic: string | null; parts: string[]; kehikko: { key: string } | { id: number } | null; kehikkoName?: string } }
+
 export interface Api {
+  /**
+   * Where one conversation is, for the page that shows it alone (`agent.tasks`'s view): running here, or kept in the
+   * record of `projectPath` (the host's greeting); null when this module keeps nothing by that id.
+   */
+  task?(session: string, projectPath?: string | null): Promise<TaskAt | null>
   /** What this place holds: its sessions, the project's others, what is running, and whether the program is there. */
   place(projectPath: string, key: string, projectId?: string | null): Promise<Listing>
   /**
@@ -63,6 +73,9 @@ export interface Api {
 }
 
 export const api: Api = {
+  async task(session, projectPath) {
+    return answered(await ask<{ ok: true; at: TaskAt | null }>('./api/task', { query: { session, ...(projectPath ? { projectPath } : {}) }, ticket: true })).at
+  },
   async place(projectPath, key, projectId) {
     return answered(await ask<Listing>('./api/place', { query: { projectPath, key, ...(projectId ? { projectId } : {}) }, ticket: true }))
   },

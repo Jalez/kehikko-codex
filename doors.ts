@@ -2,11 +2,11 @@ import { PLACE_FACTS_PARAM, PROJECT_ID, doorContext, doorSpace, epicPartsOf, man
 import { answerMessageTool, callToken, deliveryReply, messageToolsFor, establishBuild, hostHasProject, hostVouches, refuseTicket, sameTicket, settingsDoor, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
 
-import { TICKET, elsewhereOf, sameProject, theRuns, type Elsewhere, type Run, type Runs } from './live.ts'
+import { TICKET, elsewhereOf, placeOf, sameProject, theRuns, type Elsewhere, type Run, type Runs } from './live.ts'
 import { ADOPT, DELIVER_PATH, ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, type Place } from './place.ts'
 import { PROGRAM, headOf, home, type Program, type Recorded, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, WHERE, assign, detach, follow, homeOf, isDetached, ownOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, sessionsAt, writeSettings, type Places } from './record.ts'
+import { PLACE_TOKEN, WHERE, assign, detach, follow, homeOf, isDetached, ownOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, sessionsAt, writeSettings, type NamedPlace, type Places } from './record.ts'
 import { here } from './here.ts'
 import { placeSpace } from './spaces.ts'
 import { isSkillPath, serveFrom, skillAt, skillDeclarations } from './skills.ts'
@@ -808,6 +808,18 @@ export async function answer(
   const refused = refuseTicket(ticket, TICKET)
   if (refused) return refused
 
+  /* Where one conversation is, for the page that shows it alone (`agent.tasks`'s view, `/app?session=`, protocol
+     2.121.0): ANY conversation this module keeps, by its own id. One running here is attached to; one the record of
+     the project the host's greeting names keeps is opened at its place (resumed). A read, through the page's ticket. */
+  if (path === '/api/task' && method === 'GET') {
+    const session = query.get('session') ?? ''
+    if (!PROGRAM.isId(session)) return bad('that is not a session id')
+    const run = theRuns().find(session)
+    if (run && !run.ended) return ok({ ok: true, at: { running: true } })
+    const kept = keptAt(query.get('projectPath'), session)
+    return ok({ ok: true, at: kept ? { running: false, ...kept } : null })
+  }
+
   if (path === '/api/place' && method === 'GET') {
     const id = query.get('projectId') ?? ''
     const said = await listing(query.get('projectPath') ?? '', query.get('key') ?? '', undefined, undefined, PROJECT_ID.test(id) ? id : null)
@@ -979,3 +991,17 @@ export const stream: Stream = (method, path, query, emit, ticket) => {
   return { close }
 }
 
+
+/**
+ * Where a conversation this module keeps is filed, for the page that shows it alone (`agent.tasks`'s view, protocol
+ * 2.121.0): the project's record names it, at its home place or at none. Null for a project with no record, or an id
+ * the record does not name — nothing is guessed.
+ */
+export function keptAt(projectPath: string | null | undefined, id: string): { projectPath: string; place: NamedPlace } | null {
+  if (!projectPath) return null
+  const read = readPlaces(projectPath)
+  if (!read.ok || !recordedIds(read.value).includes(id)) return null
+  const home = homeOf(read.value, id)
+  const entry = home ? read.value.places[home] : undefined
+  return { projectPath, place: entry ? placeOf(entry) : { epic: null, parts: [], kehikko: null } }
+}
