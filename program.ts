@@ -83,6 +83,8 @@ export interface Able {
   plugins?: boolean
   /** Whether this copy runs a session in the background that outlives this process. Codex does not with per-run configuration (see `fresh`). */
   backgrounds?: boolean
+  /** Whether this copy can be held to reading (`--sandbox read-only`): what a conversation that only reads is run with (`readOnly`, protocol 2.126.0). */
+  reads?: boolean
 }
 
 /** A session started or woken in the background, or why not. Codex never is: the type stays for the interface. */
@@ -162,6 +164,8 @@ export interface Program {
   /** A new session's arguments; `said`, when given, is its first prompt (`agent.tasks`, protocol 2.88.0). */
   fresh(id: string, name?: string, said?: string): string[]
   resume(id: string, name?: string, line?: string): string[]
+  /** Protocol 2.126.0: the flags that hold a run to reading, added to every start and resume of a conversation that only reads. */
+  readOnly?(): string[]
   settled(projectPath: string, id: string, since: number): Promise<string | null>
   sessions(projectPath: string, also?: readonly string[]): Promise<Recorded[]>
   install(env?: NodeJS.ProcessEnv): Install
@@ -357,6 +361,19 @@ const NEEDS: readonly { said: string; test: RegExp }[] = [
 const HOOKS_ON = /^hooks\s+.*\btrue\s*$/m
 
 /**
+ * Protocol 2.126.0: how a conversation that only reads is run, on every start and resume. Codex's own sandbox, read-only:
+ * every command it runs, and every patch it applies, may read the disk and write nothing; approvals `never`, so nothing
+ * is put to the person to widen it and a refused write is returned to the model as a failure. Last on the line, over the
+ * project's own approvals setting. Its MCP tools are held by Kehikot's doors (only tools that read are listed to it).
+ * From the help:
+ *
+ *     -s, --sandbox <SANDBOX_MODE>   Select the sandbox policy to use when executing model-generated shell commands
+ *                                    [possible values: read-only, workspace-write, danger-full-access]
+ */
+const READS = /--sandbox\b/
+export const READ_ONLY_ARGS = ['--sandbox', 'read-only', '-c', 'approval_policy="never"'] as const
+
+/**
  * Hook trust as a per-run setting: Codex 0.164.0 runs a hook from a non-managed source only when
  * `hooks.state."<key>".trusted_hash` matches its hash, and reads that state from the session's own
  * `-c` layer as well as the person's `config.toml` (`hook_states_from_stack`). A copy whose help
@@ -395,13 +412,13 @@ async function supports(file: string): Promise<Able> {
   if (known) return known
   const help = await answered(file, ['--help'], environment())
   let said: Able
-  if (!help) said = { ok: true, missing: null, tells: false, lists: false, names: false, configures: false, plugins: false, backgrounds: false }
+  if (!help) said = { ok: true, missing: null, tells: false, lists: false, names: false, configures: false, plugins: false, backgrounds: false, reads: false }
   else {
     const missing = NEEDS.find((one) => !one.test.test(help))?.said ?? null
     const configures = /--config\b/.test(help)
     const features = configures && TRUSTS.test(help) ? await answered(file, ['features', 'list'], environment()) : ''
     const tells = configures && HOOKS_ON.test(features)
-    said = { ok: missing === null, missing, tells, lists: true, names: false, configures, plugins: tells, backgrounds: false }
+    said = { ok: missing === null, missing, tells, lists: true, names: false, configures, plugins: tells, backgrounds: false, reads: READS.test(help) }
   }
   able.set(stamp, said)
   return said
@@ -995,6 +1012,7 @@ export const PROGRAM: Program = {
   binary: BINARY,
   find,
   supports,
+  readOnly: () => [...READ_ONLY_ARGS],
   newId: () => randomUUID(),
   isId: (id) => SESSION_ID.test(id),
   fresh,

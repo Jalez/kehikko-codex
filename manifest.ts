@@ -182,7 +182,16 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   services: {
     'conversations.finder': { name: 'Codex', program: 'Codex', find: '/api/conversations/find', bring: '/api/conversations/bring' },
     /* `stop` (protocol 2.122.0, asked for a module since 2.125.0): a task's conversation is stopped as on a person's End. */
-    'agent.tasks': { name: 'Codex', program: 'Codex', start: '/api/tasks/start', view: '/app?session={session}', stop: '/api/tasks/stop' },
+    /* `prepare` (protocol 2.126.0): a conversation that only reads, held to it by Codex's own read-only sandbox (`READ_ONLY_ARGS` in program.ts). */
+    'agent.tasks': {
+      name: 'Codex',
+      program: 'Codex',
+      start: '/api/tasks/start',
+      view: '/app?session={session}',
+      stop: '/api/tasks/stop',
+      takes: ['prepare'],
+      reads: 'Codex runs in its read-only sandbox with approvals never, on every start and resume: its commands and patches can read and write nothing; its Kehikot doors list it only tools that read.',
+    },
     /* Messaging is the host's (protocol 2.96.0); this module delivers to its conversations and places an outside one (`$kehikot-here`). */
     'agent.delivery': { name: 'Codex', program: 'Codex', deliver: DELIVER_PATH, adopt: ADOPT },
   },
