@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, test } from 'bun:test'
-import { chmodSync, copyFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -11,7 +11,7 @@ import { answer } from '../doors.ts'
 import { freshToken } from '../doorConfig.ts'
 import { here, type HereNeeds } from '../here.ts'
 import { Runs, deliveryOf, headless, theRuns } from '../live.ts'
-import { START_PATH, hostDoor } from '../hostServices.ts'
+import { START_PATH, hostDoor, placeFrom } from '../hostServices.ts'
 import { ID, MANIFEST } from '../manifest.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, type Active, type Program } from '../program.ts'
@@ -58,14 +58,38 @@ afterAll(() => {
  * (test/stand-in) taking 20 s to boot. `start` must answer within a second, accepting; a stand-in that
  * fails must reach the host as `tasks.report` failed, with why; one that boots as started.
  */
+/** Every run of the stand-in that held a conversation, its arguments (protocol 2.126.0). */
+const RUNS = join(dir(), 'runs')
+const runLines = (): string[][] => (existsSync(RUNS) ? readFileSync(RUNS, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as string[]) : [])
+/** Held to reading, by Codex's own measure: the read-only sandbox, and approvals never, after anything else that sets them. */
+function heldToReading(args: readonly string[]): boolean {
+  const sandbox = args.findLastIndex((one, i) => one === '--sandbox' && args[i + 1] === 'read-only')
+  const approvals = args.findLastIndex((one, i) => args[i - 1] === '-c' && one.startsWith('approval_policy='))
+  return sandbox >= 0 && approvals >= 0 && args[approvals] === 'approval_policy="never"'
+}
+
+/** Run the program again for a conversation this module started: its run ended first, as when the person closes and opens it. */
+async function resumed(conversation: string): Promise<{ ok: true } | { ok: false; why: string }> {
+  const live = theRuns()
+  const run = live.find(conversation)
+  if (!run) return { ok: false, why: 'This module runs no such conversation.' }
+  const { projectPath } = run
+  const place = run.at ?? run.place ?? placeFrom(null)
+  live.end(run.id)
+  await Bun.sleep(300)
+  const again = await (live as unknown as { start(path: string, id: string, asked: unknown): Promise<{ code?: number; why?: string }> }).start(projectPath, conversation, { what: 'session', projectPath, place, session: conversation, unwatched: true, cols: 80, rows: 24 })
+  return 'code' in again ? { ok: false, why: again.why ?? 'it would not resume' } : { ok: true }
+}
+
 function standIn(behaviour: { bootMs: number; fails?: boolean }): () => void {
   const bin = dir()
   for (const name of ['codex', 'codex.ts']) {
     copyFileSync(join(import.meta.dir, 'stand-in', name), join(bin, name))
     chmodSync(join(bin, name), 0o755)
   }
-  const had = { PATH: process.env.PATH, STANDIN_BOOT_MS: process.env.STANDIN_BOOT_MS, STANDIN_BOOT_FAILS: process.env.STANDIN_BOOT_FAILS }
+  const had = { PATH: process.env.PATH, STANDIN_BOOT_MS: process.env.STANDIN_BOOT_MS, STANDIN_BOOT_FAILS: process.env.STANDIN_BOOT_FAILS, STANDIN_RUNS: process.env.STANDIN_RUNS }
   process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? ''}`
+  process.env.STANDIN_RUNS = RUNS
   process.env.STANDIN_BOOT_MS = String(behaviour.bootMs)
   if (behaviour.fails) process.env.STANDIN_BOOT_FAILS = '1'
   else delete process.env.STANDIN_BOOT_FAILS
@@ -136,6 +160,8 @@ test('meets the agent-module conformance', async () => {
     tasks: {
       start: startThroughTheDoor,
       program: async (behaviour) => standIn(behaviour),
+      /* Protocol 2.126.0: a conversation that only reads runs in Codex's read-only sandbox, started or resumed. */
+      prepare: { held: () => runLines().map(heldToReading), resume: resumed },
     },
     /* A started task is reported once Codex has taken its brief: here, as soon as it booted or ended. */
     reportWithinMs: 30_000,

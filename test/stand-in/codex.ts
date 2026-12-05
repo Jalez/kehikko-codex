@@ -38,12 +38,16 @@ if (argv[0] === '--help') {
   if (!process.env.STANDIN_OLD) out('  resume   Resume a previous interactive session\n')
   out('  features Inspect feature flags\n\nOptions:\n  -c, --config <key=value>  Override a configuration value\n')
   out('      --dangerously-bypass-hook-trust  Run enabled hooks without requiring persisted hook trust\n')
+  if (!process.env.STANDIN_NOREADS) out('  -s, --sandbox <SANDBOX_MODE>  Select the sandbox policy to use when executing model-generated shell commands\n')
   process.exit(0)
 }
 if (argv[0] === 'features' && argv[1] === 'list') {
   out(`goals                                    stable             true\nhooks                                    stable             ${process.env.STANDIN_NOHOOKS ? 'false' : 'true'}\n`)
   process.exit(0)
 }
+
+/* Protocol 2.126.0: each run that holds a conversation, as one JSON line of its arguments, for a test to read how it was run. */
+if (process.env.STANDIN_RUNS) appendFileSync(process.env.STANDIN_RUNS, `${JSON.stringify(argv)}\n`)
 
 /*
  * A program slow to boot, or one that cannot start (protocol 2.99.0's conformance): STANDIN_BOOT_MS
