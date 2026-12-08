@@ -16,7 +16,7 @@ import { freshToken } from '../doorConfig.ts'
 import { TURN_REMINDER, activityItemsSchema, messageReadResult } from 'kehikot-module-protocol'
 import { messageDelivery } from 'kehikot-module-protocol/serve'
 import { PROGRAM, TELLS, hookHash, sessionsRoot, type Active, type Program, type Recorded } from '../program.ts'
-import { assign, detach, ignore, readPlaces, readSettings, sessionsAt, tokenFor, writeSettings, type NamedPlace } from '../record.ts'
+import { assign, detach, ignore, projectRoot, readPlaces, readSettings, sessionsAt, tokenFor, writeSettings, type NamedPlace } from '../record.ts'
 import type { DoorsAsked, HostPlace, ModuleOn, SessionDoor } from '../doorConfig.ts'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { GUARD_TIMEOUT, forCodex, skillText } from '../skills.ts'
@@ -2672,6 +2672,10 @@ describe('a session started here knows its place and its kehikko’s modules, an
     const args = w.ptys[0]!.args
     const subagent = args.find((one) => one.startsWith('hooks.SubagentStart='))!
     expect(subagent).toContain(`/bin/sh '${join(kit, 'context.sh')}' SubagentStart`)
+    /* Between tool calls (#558): context.sh beside tell.sh in the one PostToolUse group, trusted by its hash. */
+    const post = args.find((one) => one.startsWith('hooks.PostToolUse='))!
+    expect(post).toContain(JSON.stringify(`/bin/sh '${join(kit, 'context.sh')}' PostToolUse`))
+    expect(args.find((one) => one.startsWith('hooks.state='))!).toContain('post_tool_use:0:1')
     const pre = args.find((one) => one.startsWith('hooks.PreToolUse='))!
     expect(pre).toContain(`matcher="^(Bash|apply_patch)$"`)
     expect(pre).toContain(JSON.stringify(`/bin/sh '${join(kit, 'guard.sh')}' PreToolUse`))
@@ -2682,6 +2686,25 @@ describe('a session started here knows its place and its kehikko’s modules, an
     expect(GUARD_TIMEOUT).toBeGreaterThanOrEqual(25)
     expect(readFileSync(join(kit, 'guard.sh'), 'utf8')).toBe(readFileSync(join(import.meta.dir, '..', 'guard.sh'), 'utf8'))
     expect(statSync(join(kit, 'guard.sh')).mode & 0o777).toBe(0o700)
+  })
+
+  test('between tool calls the host is asked only after it knocked for the project, or a minute on (Jalez/kehikko#558)', async () => {
+    const dir = project()
+    const h = host([NOTES])
+    const { w, token } = await started(h, dir)
+    await w.runs.context('UserPromptSubmit', B, token)
+    h.asked.length = 0
+    /* Told at the prompt, nothing knocked: the next tool call asks nobody and adds nothing. */
+    expect(await w.runs.context('PostToolUse', B, token)).toBeNull()
+    expect(h.asked).toHaveLength(0)
+    /* A message came for the project: the next tool call asks, as a prompt would, under its own event. */
+    const root = projectRoot(dir)
+    w.runs.between.knocked(root.ok ? root.value : dir)
+    const answer = await w.runs.context('PostToolUse', B, token)
+    expect(h.asked).toHaveLength(1)
+    if (answer) expect(answer.hookSpecificOutput.hookEventName).toBe('PostToolUse')
+    expect(await w.runs.context('PostToolUse', B, token)).toBeNull()
+    expect(h.asked).toHaveLength(1)
   })
 
   test('a subagent is told the place, what the modules say to agents and the guards — without messages being asked for (protocol 2.61.0)', async () => {

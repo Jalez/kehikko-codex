@@ -593,8 +593,8 @@ export const TELL_SCRIPT = join(import.meta.dirname, 'tell.sh')
 /** Where a session's context hook is in its folder. */
 export const contextScriptIn = (dir: string): string => join(dir, 'context.sh')
 
-/** The events a session is told of its place at: its start (any kind), each prompt, and each subagent's start (protocol 2.61.0). */
-export const CONTEXT_EVENTS = ['SessionStart', 'UserPromptSubmit', 'SubagentStart'] as const
+/** The events a session is told of its place at: its start (any kind), each prompt, each subagent's start (protocol 2.61.0), and between its tool calls (#558). */
+export const CONTEXT_EVENTS = ['SessionStart', 'UserPromptSubmit', 'SubagentStart', 'PostToolUse'] as const
 
 /** The script a session's shell commands are held to the placed modules' guards by (see `guard.sh`, guards.ts), copied into its folder. */
 export const GUARD_SCRIPT = join(import.meta.dirname, 'guard.sh')
