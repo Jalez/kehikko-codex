@@ -83,9 +83,19 @@ describe('the report a session’s program makes', () => {
     expect(heard[0]!.headers.host).toBe(`127.0.0.1:${port}`)
   })
 
+  test('on PermissionRequest it hands the input over, as JSON: what the person is asked to allow (the server keeps a few words)', async () => {
+    heard.length = 0
+    const asked = { session_id: THREAD, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'git push origin main' } }
+    await ran('/bin/sh', [TELL, 'PermissionRequest'], env(), JSON.stringify(asked))
+    expect(heard.length).toBe(1)
+    expect(heard[0]!.url).toContain('event=PermissionRequest')
+    expect(heard[0]!.headers['content-type']).toBe('application/json')
+    expect(JSON.parse(heard[0]!.body)).toEqual(asked)
+  })
+
   test('carries nothing the program handed it: the prompt and the tool’s input stay where they were', async () => {
     heard.length = 0
-    await ran('/bin/sh', [TELL, 'PermissionRequest'], env(), HANDED)
+    await ran('/bin/sh', [TELL, 'PreToolUse'], env(), HANDED)
     const sent = JSON.stringify(heard[0])
     expect(sent).not.toContain('nobody else')
     expect(sent).not.toContain('rm -rf')

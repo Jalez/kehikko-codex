@@ -78,11 +78,12 @@ describe('what a session started here is given', () => {
     expect(sessionFlags({ ...DEFAULTS, model: 'gpt-5.5', effort: 'high', approvals: 'never' })).toEqual(['-c', 'model="gpt-5.5"', '-c', 'model_reasoning_effort="high"', '-c', 'approval_policy="never"'])
   })
 
-  test('a model that is not one word is not a model, and a value a file holds that is not one is the default', () => {
-    expect(settingIssue('model', 'gpt 5" --yolo')).toContain('one word')
+  test('a model is one name by the kit’s one rule (no quote, no leading dash), and a value a file holds that is not one is the default', () => {
+    expect(settingIssue('model', 'gpt 5" --yolo')).toContain('one name')
+    expect(settingIssue('model', '--yolo')).toContain('one name')
     expect(settingIssue('effort', 'max')).not.toBeNull()
     expect(settingIssue('sandbox', 'danger-full-access')).toContain('no setting')
-    expect(settingsOf({ model: 'x y', effort: 'loud', approvals: 'never', resumeCutOff: 'yes' })).toEqual({ ...DEFAULTS, approvals: 'never' })
+    expect(settingsOf({ model: 'x"y', effort: 'loud', approvals: 'never', resumeCutOff: 'yes' })).toEqual({ ...DEFAULTS, approvals: 'never' })
   })
 })
 
@@ -98,7 +99,7 @@ describe('read and change, round trip', () => {
     expect(readFileSync(file(), 'utf8')).toBe(`${JSON.stringify({ ...DEFAULTS, resumeCutOff: false }, null, 2)}\n`)
     expect(readSettings(project).resumeCutOff).toBe(false)
     expect((await set({ key: 'model', value: 'gpt-5.5' }, TICKET)).outcome).toBe('saved')
-    expect((await set({ key: 'model', value: 'two words' }, TICKET)).outcome).toBe('refused')
+    expect((await set({ key: 'model', value: '--yolo' }, TICKET)).outcome).toBe('refused')
     /* And the page's own route still reads it. */
     const page = await answer('GET', '/api/settings', new URLSearchParams({ projectPath: project }), null, TICKET)
     expect((page!.body as { settings: unknown }).settings).toEqual({ ...DEFAULTS, resumeCutOff: false, model: 'gpt-5.5' })
