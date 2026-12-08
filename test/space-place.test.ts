@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -92,7 +93,8 @@ describe('a conversation is its space’s, at any depth', () => {
 
 describe('the rest of the kit’s rules, here', () => {
   test('a sub-agent resolves to its parent through the kit’s seam (program.test.ts holds the lineage); none is nothing', async () => {
-    expect(await PROGRAM.topOf(project(), A)).toBeNull()
+    /* An id no other test has used: the program keeps what it learned of an id between tests. */
+    expect(await PROGRAM.topOf(project(), randomUUID())).toBeNull()
   })
 
   test('the model setting is declared in the kit’s order, Codex’s own after it, and passed as -c model=', () => {
