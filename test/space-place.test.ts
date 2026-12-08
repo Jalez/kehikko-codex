@@ -107,3 +107,16 @@ describe('the rest of the kit’s rules, here', () => {
     expect(MANIFEST.partless).toBeTruthy()
   })
 })
+
+describe('a place as the protocol says it', () => {
+  test('carries its space, and the root none: the protocol’s space has at least one id', async () => {
+    const { placeTo } = await import('../hostServices.ts')
+    const { conversationPlaceSchema } = await import('kehikot-module-protocol')
+    const deep = placeTo(instanceKey(['a', 'b', 'c'], ID))
+    expect(deep?.space).toEqual(['a', 'b', 'c'])
+    expect(conversationPlaceSchema.safeParse(deep).success).toBe(true)
+    const root = placeTo(instanceKey([], ID))
+    expect(root).toEqual({ epic: null, parts: [], kehikko: null })
+    expect(conversationPlaceSchema.safeParse(root).success).toBe(true)
+  })
+})

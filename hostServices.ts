@@ -105,9 +105,10 @@ export function placeFrom(place: ConversationPlace | null): NamedPlace {
  * host) has no key to say: its kehikko is said as none.
  */
 export function placeTo(key: string | null, places: Places | null = null): ConversationPlace | null {
+  /* The protocol's `space` has at least one id: the root space says none, as before. */
   const place = key ? placeAt(places, key) : null
   if (!place) return null
-  return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko && 'key' in place.kehikko ? place.kehikko.key : null, space: place.space.map((step) => step.id) }
+  return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko && 'key' in place.kehikko ? place.kehikko.key : null, ...(place.space.length ? { space: place.space.map((step) => step.id) } : {}) }
 }
 
 /** The key a protocol place is filed under here, or null for no place. */
