@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { inRecordedFolders } from './runFolder.ts'
 import { run } from 'kehikot-module-protocol/run'
 import { originFor } from 'kehikot-module-protocol/serve'
 
@@ -40,7 +41,7 @@ const running = await run({
   ours,
   sockets: sessions.sockets,
   /* The routes only the host may ask (protocol 2.88.0): held to its pass, which is in the headers `answer` is not handed. */
-  before: hostDoor(() => ({ program: PROGRAM, runs: theRuns(log) })),
+  before: hostDoor(() => ({ program: inRecordedFolders(PROGRAM), runs: theRuns(log) })),
   /* A view ends with this process; a conversation run in the background does not (`endAll`). */
   onStop: () => theRuns(log).endAll(),
 })

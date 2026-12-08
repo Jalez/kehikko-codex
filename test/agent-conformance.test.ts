@@ -68,14 +68,29 @@ function heldToReading(args: readonly string[]): boolean {
   return sandbox >= 0 && approvals >= 0 && args[approvals] === 'approval_policy="never"'
 }
 
+/** Where each of those runs was (protocol 2.117.0): its working folder and the GIT_CEILING_DIRECTORIES it saw. */
+const WHERE = join(dir(), 'where')
+const ran = () => (existsSync(WHERE) ? readFileSync(WHERE, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { cwd: string; ceiling: string | null }) : [])
+
+/** git in the test project only: no config of the person's, a test's own name. */
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid' }
+function git(cwd: string, ...args: string[]): void {
+  const done = Bun.spawnSync(['git', ...args], { cwd, env: GIT_ENV })
+  if (done.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${done.stderr.toString()}`)
+}
+
+/** Where each conversation resumed here was, as the person's page knows it: asked again after its run is gone. */
+const whereWas = new Map<string, { projectPath: string; place: ReturnType<typeof placeFrom> }>()
+
 /** Run the program again for a conversation this module started: its run ended first, as when the person closes and opens it. */
 async function resumed(conversation: string): Promise<{ ok: true } | { ok: false; why: string }> {
   const live = theRuns()
   const run = live.find(conversation)
-  if (!run) return { ok: false, why: 'This module runs no such conversation.' }
-  const { projectPath } = run
-  const place = run.at ?? run.place ?? placeFrom(null)
-  live.end(run.id)
+  if (run && !run.ended) whereWas.set(conversation, { projectPath: run.projectPath, place: run.at ?? run.place ?? placeFrom(null) })
+  const was = whereWas.get(conversation)
+  if (!was) return { ok: false, why: 'This module runs no such conversation.' }
+  const { projectPath, place } = was
+  if (run && !run.ended) live.end(run.id)
   await Bun.sleep(300)
   const again = await (live as unknown as { start(path: string, id: string, asked: unknown): Promise<{ code?: number; why?: string }> }).start(projectPath, conversation, { what: 'session', projectPath, place, session: conversation, unwatched: true, cols: 80, rows: 24 })
   return 'code' in again ? { ok: false, why: again.why ?? 'it would not resume' } : { ok: true }
@@ -87,9 +102,10 @@ function standIn(behaviour: { bootMs: number; fails?: boolean }): () => void {
     copyFileSync(join(import.meta.dir, 'stand-in', name), join(bin, name))
     chmodSync(join(bin, name), 0o755)
   }
-  const had = { PATH: process.env.PATH, STANDIN_BOOT_MS: process.env.STANDIN_BOOT_MS, STANDIN_BOOT_FAILS: process.env.STANDIN_BOOT_FAILS, STANDIN_RUNS: process.env.STANDIN_RUNS }
+  const had = { PATH: process.env.PATH, STANDIN_BOOT_MS: process.env.STANDIN_BOOT_MS, STANDIN_BOOT_FAILS: process.env.STANDIN_BOOT_FAILS, STANDIN_RUNS: process.env.STANDIN_RUNS, STANDIN_WHERE: process.env.STANDIN_WHERE }
   process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? ''}`
   process.env.STANDIN_RUNS = RUNS
+  process.env.STANDIN_WHERE = WHERE
   process.env.STANDIN_BOOT_MS = String(behaviour.bootMs)
   if (behaviour.fails) process.env.STANDIN_BOOT_FAILS = '1'
   else delete process.env.STANDIN_BOOT_FAILS
@@ -117,6 +133,10 @@ const WRITING = { epic: 'thesis', parts: [], kehikko: { key: 'k1a2b3c4' }, kehik
 
 test('meets the agent-module conformance', async () => {
   const project = dir()
+  /* A repository, for the worktrees a task is sent to (protocol 2.117.0). */
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'start')
+  let worktrees = 0
   const running: Active[] = [{ session: OUTSIDE, kind: 'interactive', called: 'interactive', handle: null, pid: 4242, cwd: project, startedAt: 1, name: '' }]
   const program: Program = {
     ...PROGRAM,
@@ -162,6 +182,24 @@ test('meets the agent-module conformance', async () => {
       program: async (behaviour) => standIn(behaviour),
       /* Protocol 2.126.0: a conversation that only reads runs in Codex's read-only sandbox, started or resumed. */
       prepare: { held: () => runLines().map(heldToReading), resume: resumed },
+      /* Protocol 2.117.0: run in the worktree it is sent, with git kept there, started and resumed. */
+      folder: {
+        worktree: async (where) => {
+          worktrees += 1
+          const branch = `space-${worktrees}`
+          const folder = where === 'inside' ? join(project, `wt-${worktrees}`) : join(dir(), `wt-${worktrees}`)
+          git(project, 'worktree', 'add', '-q', '-b', branch, folder)
+          const real = realpathSync(folder)
+          /* Asked more than once (and after the folder is put back empty): its files go, and git forgets it. */
+          const remove = () => {
+            rmSync(real, { recursive: true, force: true })
+            git(project, 'worktree', 'prune')
+          }
+          return { folder: real, branch, remove }
+        },
+        ran,
+        resume: resumed,
+      },
     },
     /* A started task is reported once Codex has taken its brief: here, as soon as it booted or ended. */
     reportWithinMs: 30_000,

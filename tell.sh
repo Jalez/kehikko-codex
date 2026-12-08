@@ -16,8 +16,11 @@
 #     conversation's id is Codex's own choice, and `/clear` makes another).
 #     Of what Codex supplies on standard input — the prompt, the tool's input,
 #     the last answer — nothing else is read, carried, stored or shown, but a
-#     subagent's thread id and role on SubagentStart and SubagentStop. A hook
-#     run inside a subagent (its input names `agent_id`) says no id at all.
+#     subagent's thread id and role on SubagentStart and SubagentStop, and on
+#     PermissionRequest the input itself, on a pipe, because the person is to be
+#     shown what it asks to run (the server keeps a few words of the tool and its
+#     command, `waitingOf` in live.ts). A hook run inside a subagent (its input
+#     names `agent_id`) says no id at all.
 #   - Nothing is interpolated into a command. The values come from this
 #     module's own environment and the id is checked for its exact spelling;
 #     the secret never appears on a command line: it goes to curl on a pipe, so
@@ -78,6 +81,17 @@ extra=
 [ -n "$thread" ] && extra="&thread=$thread"
 [ -n "$agent" ] && extra="&agent=$agent"
 [ -n "$kind" ] && extra="$extra&type=$kind"
+
+# On PermissionRequest only: the input, as it is, to the server, on descriptor 3 (a pipe, never a file or an argument).
+if [ "$event" = PermissionRequest ] && [ -n "${input-}" ]; then
+  printf '%s' "$input" | {
+    printf 'header = "x-module-ticket: %s"\n' "$secret" |
+      "$curl" -q --config - --silent --max-time 2 --connect-timeout 1 --noproxy '*' --output /dev/null \
+        --header 'content-type: application/json' --data-binary @/dev/fd/3 \
+        --request POST "http://127.0.0.1:$port/api/state?event=$event&session=$session$extra" >/dev/null 2>&1
+  } 3<&0
+  exit 0
+fi
 
 printf 'header = "x-module-ticket: %s"\n' "$secret" |
   "$curl" -q --config - --silent --max-time 2 --connect-timeout 1 --noproxy '*' --output /dev/null \

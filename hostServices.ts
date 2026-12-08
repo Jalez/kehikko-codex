@@ -15,6 +15,8 @@ import {
   type ConversationsFindParams,
   type ConversationsFindResult,
 } from 'kehikot-module-protocol'
+import { startFolder } from 'kehikot-agent-kit/serve/folder'
+import { checkFolder } from './runFolder.ts'
 import { acceptTask, readJsonBody, readJsonRequest, vouchHost, type BodySource, type Reply } from 'kehikot-module-protocol/serve'
 
 import { freshToken } from './doorConfig.ts'
@@ -81,7 +83,7 @@ export interface HostNeeds {
     told(projectPath: string, assigned?: { key: string; session: string }): void
     /** The conversation an id stands for, when it is a handle `start` answered. */
     sessionOf(asked: string): string
-    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string, step?: TaskStep, prepare?: boolean): Promise<{ session: string } | Refusal>
+    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string, step?: TaskStep, prepare?: boolean, folder?: string | null): Promise<{ session: string } | Refusal>
     /** Stop a task started here (`Runs.stopTask`): by the id `start` answered, or the conversation's. */
     stopTask(session: string): AgentTaskStopResult
   }
@@ -231,15 +233,18 @@ export async function bringConversation(asked: { project: string; session: strin
  * person was told Codex did not answer while the conversation started anyway. What it
  * came to goes to the host as `tasks.report`, which says a failure in the person's Inbox.
  */
-export async function startConversation(asked: { project: string; brief: string; place: ConversationPlace | null; title?: string; step?: TaskStep; prepare?: true }, needs: Pick<HostNeeds, 'runs' | 'program' | 'report'>): Promise<AgentTaskStartResult> {
+export async function startConversation(asked: { project: string; brief: string; place: ConversationPlace | null; title?: string; step?: TaskStep; prepare?: true; folder?: string }, needs: Pick<HostNeeds, 'runs' | 'program' | 'report'>): Promise<AgentTaskStartResult> {
   const root = projectRoot(asked.project)
   if (!root.ok) return { outcome: 'declined', session: null, why: cut(root.error, LIMITS.REASON), pending: false }
   if (needs.program.find && !needs.program.find().file) return { outcome: 'declined', session: null, why: `${needs.program.name ?? 'Codex'} is not installed on this computer.`, pending: false }
+  /* Protocol 2.117.0: in the folder it was sent (the space's worktree), or declined in the check's words; never run elsewhere instead. */
+  const where = startFolder(root.value, asked.folder, checkFolder(root.value))
+  if (!where.ok) return { outcome: 'declined', session: null, why: cut(where.why, LIMITS.REASON), pending: false }
   const id = needs.program.newId?.() ?? crypto.randomUUID()
   return acceptTask(
     id,
     async () => {
-      const started = await needs.runs.startTask(root.value, placeFrom(asked.place), asked.brief, undefined, id, asked.title, asked.step, asked.prepare === true)
+      const started = await needs.runs.startTask(root.value, placeFrom(asked.place), asked.brief, undefined, id, asked.title, asked.step, asked.prepare === true, where.folder)
       return 'code' in started ? { ok: false, why: cut(started.why, LIMITS.REASON) } : { ok: true, conversation: started.session }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`codex: ${line}`)) },
