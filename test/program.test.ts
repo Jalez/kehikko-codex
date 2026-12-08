@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-import { HOOK_KEYS, PROGRAM, deniedWrite, hasBrew, installFor, npmPrefix, TELLS, codexHome, firstPrompt, headOf, hookHash, home, learnSession, metaOf, nativeOf, readLsof, recordFile, sessionName } from '../program.ts'
+import { HOOK_KEYS, PROGRAM, topOf, deniedWrite, hasBrew, installFor, npmPrefix, TELLS, codexHome, firstPrompt, headOf, hookHash, home, learnSession, metaOf, nativeOf, readLsof, recordFile, sessionName } from '../program.ts'
 import { CONFIG, HOME, MACHINE } from './setup.ts'
 
 /**
@@ -255,6 +255,49 @@ describe('reading a project’s sessions', () => {
     rollout(chosen, dir, 'hello')
     expect(await PROGRAM.settled(dir, opened, 0)).toBe(chosen)
     expect(await recordFile(dir, '../etc')).toBeNull()
+  })
+
+  test('a sub-agent’s thread (multi-agent v2) is never a conversation of its own: it settles as the one that spawned it', async () => {
+    const dir = scratch('subagent')
+    const parent = randomUUID()
+    const child = randomUUID()
+    const grandchild = randomUUID()
+    const opened = randomUUID()
+    /* As codex-rs writes a spawned agent's meta row: its own id, the root's as `session_id`, the parent's twice. */
+    const spawned = (id: string, from: string, root: string) => ({ session_id: root, parent_thread_id: from, thread_source: 'subagent', source: { subagent: { thread_spawn: { parent_thread_id: from, depth: 1, agent_role: 'explorer' } } } })
+    rollout(parent, dir, 'the person’s conversation', { session_id: parent })
+    rollout(child, dir, 'look into the tests', spawned(child, parent, parent))
+    expect(metaOf(JSON.stringify({ type: 'session_meta', payload: { id: child, cwd: dir, ...spawned(child, parent, parent) } }))?.sub).toEqual({ parent, root: parent })
+    /* Its own `session_id` equal to its id is a top-level conversation's. */
+    expect(metaOf(JSON.stringify({ type: 'session_meta', payload: { id: parent, session_id: parent, cwd: dir, source: 'cli' } }))?.sub).toBeUndefined()
+
+    expect(await topOf(parent)).toEqual({ id: parent })
+    expect(await topOf(child)).toEqual({ id: parent })
+    /* A hook run inside the sub-agent names its thread: what that settles as is the parent. */
+    expect(await PROGRAM.settled(dir, child, 0)).toBe(parent)
+    learnSession(opened, child)
+    expect(await PROGRAM.settled(dir, opened, 0)).toBe(parent)
+    /* Never listed as a conversation of the folder's. */
+    expect((await PROGRAM.sessions(dir)).map((one) => one.id)).not.toContain(child)
+
+    /* Two deep, the root not written as `session_id` (an older copy): up its parents. */
+    rollout(grandchild, dir, 'a smaller part', { parent_thread_id: child, source: { subagent: { thread_spawn: { parent_thread_id: child, depth: 2 } } } })
+    expect(await topOf(grandchild)).toEqual({ id: parent })
+  })
+
+  test('a sub-agent’s thread whose parent is not on this computer is an orphan, and settles as nothing', async () => {
+    const dir = scratch('orphan')
+    const child = randomUUID()
+    const gone = randomUUID()
+    rollout(child, dir, 'look into the tests', { session_id: gone, parent_thread_id: gone, source: { subagent: { thread_spawn: { parent_thread_id: gone, depth: 1 } } } })
+    expect(await topOf(child)).toEqual({ orphan: child })
+    expect(await PROGRAM.settled(dir, child, 0)).toBeNull()
+    /* One that says it is a sub-agent's and names no parent: an orphan too. */
+    const nameless = randomUUID()
+    rollout(nameless, dir, 'x', { thread_source: 'subagent' })
+    expect(await topOf(nameless)).toEqual({ orphan: nameless })
+    /* No record at all: nothing to say. */
+    expect(await topOf(randomUUID())).toBeNull()
   })
 
   test('a conversation keeps one id: where it is now is that id', () => {

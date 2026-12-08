@@ -21,7 +21,7 @@ import { isKehikkoKey, kehikkoOf, placeKey, sortedParts, type Kehikko } from './
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, lastPromptSaid, midTurn, type CutOff } from './cutoff.ts'
 import { StatusReader } from './status.ts'
-import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State } from './program.ts'
+import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State, type Top } from './program.ts'
 import { PLACE_TOKEN, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from './told.ts'
 import { disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
@@ -342,6 +342,9 @@ const TAKEN_AFTER = 5_000
  */
 export const RESUME_LINE = resumeLine()
 /** The setting's words, as the page draws them. */
+/** Said when what a place recorded is a sub-agent's thread whose parent conversation cannot be found (`CLOSED.orphaned`). A close reason: at most 123 bytes. */
+export const ORPHANED = 'This was a helper agent inside a conversation that is not on this computer. Start a new conversation.'
+
 export const RESUME_SETTING = 'Resume conversations cut off by a restart'
 /**
  * How recently a conversation recorded before this module kept a "working" mark must have last
@@ -395,6 +398,8 @@ export const CLOSED = {
   elsewhere: 4409,
   /** Ended on a person's press to be resumed in the project's new folder: the page opens it again at once. */
   moved: 4002,
+  /** What was recorded is a sub-agent's thread whose parent conversation is not on this computer: nothing was started, and the page offers a new conversation. */
+  orphaned: 4410,
   failed: 4500,
 } as const
 
@@ -2304,6 +2309,18 @@ export class Runs {
     const projectPath = root.value
     this.know(projectPath)
 
+    /* A sub-agent's thread recorded as the place's conversation (as a module before 0.37.22 could):
+       never resumed by itself — Codex refuses — but through the conversation that spawned it, which
+       the record is rewritten to. One whose parent is not here is said in plain words. */
+    if (asked.session && !this.find(asked.session)) {
+      const top = await this.topOf(projectPath, asked.session)
+      if (top && 'orphan' in top) return { code: CLOSED.orphaned, why: ORPHANED }
+      if (top && top.id !== asked.session) {
+        viewer.say({ session: top.id })
+        asked = { ...asked, session: top.id }
+      }
+    }
+
     const running = asked.session ? this.find(asked.session) : null
     if (running) {
       if (!this.claim(running, projectPath, asked.projectId ?? null)) return { code: CLOSED.refused, why: 'That session is running in another project.' }
@@ -2792,6 +2809,25 @@ export class Runs {
   }
 
   /**
+   * The conversation a recorded id is to be opened as (`Program.topOf`): itself, or — for a
+   * sub-agent's thread — the conversation that spawned it, which then takes its place wherever
+   * the record names it (`follow`). `orphan` when that conversation is not on this computer.
+   */
+  private async topOf(projectPath: string, id: string): Promise<Top | null> {
+    const top = (await this.program.topOf?.(id).catch(() => null)) ?? null
+    if (!top || 'orphan' in top) {
+      if (top) this.log(`codex: ${id} is a sub-agent's thread and the conversation that spawned it is not on this computer — nothing was started`)
+      return top
+    }
+    if (top.id === id) return top
+    const known = (await this.program.sessions(projectPath, [top.id])).find((one) => one.id === top.id)
+    const moved = follow(projectPath, id, top.id, { label: known?.label, lastActive: known?.lastActive })
+    if (!moved.ok) this.log(`codex: ${moved.error}`)
+    this.log(`codex: ${id} is a sub-agent's thread — opened as the conversation that spawned it, ${top.id}, which the record now names in its place`)
+    return top
+  }
+
+  /**
    * Where the conversation recorded as `id` is now: `id` itself, or the
    * session Codex carried it on in (see `headOf`) — preferring one a
    * process is holding right now.
@@ -2845,9 +2881,11 @@ export class Runs {
    * three sides — the run's process (`track`), its background job (`movedOn`) and its own
    * `SessionStart` hook (`context`) — and done once.
    */
-  private async moveTo(run: Run, now: string, running?: Running): Promise<void> {
-    if (run.ended || now === run.settled || !this.program.isId(now)) return
-    if (!(await this.program.settled(run.projectPath, now, 0))) return
+  private async moveTo(run: Run, said: string, running?: Running): Promise<void> {
+    if (run.ended || said === run.settled || !this.program.isId(said)) return
+    /* What it settles as: a sub-agent's thread (a hook run inside it, a lock its process holds) is the conversation that spawned it. */
+    const now = await this.program.settled(run.projectPath, said, 0)
+    if (!now) return
     if (run.ended || now === run.settled) return
     const was = run.settled ?? run.id
     const continued = (await this.head(run.projectPath, was, running)) === now

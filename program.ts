@@ -167,6 +167,8 @@ export interface Program {
   /** Protocol 2.126.0: the flags that hold a run to reading, added to every start and resume of a conversation that only reads. */
   readOnly?(): string[]
   settled(projectPath: string, id: string, since: number): Promise<string | null>
+  /** The top-level conversation a recorded id belongs to (`topOf`): a sub-agent's thread is resumed through its parent. Absent: every id is its own. */
+  topOf?(id: string): Promise<Top | null>
   sessions(projectPath: string, also?: readonly string[]): Promise<Recorded[]>
   install(env?: NodeJS.ProcessEnv): Install
   /** The environment the installer runs in: the one given, with the places `npm` and `brew` live added to PATH. */
@@ -506,6 +508,13 @@ export interface Meta {
   person: boolean
   /** The git branch it was started on (`git.branch`), when Codex wrote one. */
   branch?: string
+  /**
+   * A thread another thread spawned (multi-agent v2): never a conversation of its own, and never
+   * resumed by itself — Codex refuses "an unloaded multi-agent v2 sub-agent", and only its parent can
+   * be. `parent` is the thread that spawned it and `root` the conversation it belongs to, where
+   * Codex wrote them (see `metaOf`).
+   */
+  sub?: { parent: string | null; root: string | null }
 }
 
 export function metaOf(head: string): Meta | null {
@@ -526,7 +535,64 @@ export function metaOf(head: string): Meta | null {
   /* What Codex says of the repository at the start: only the branch is kept, the one line a finder needs. */
   const git = typeof p.git === 'object' && p.git !== null ? (p.git as { branch?: unknown }) : null
   const branch = typeof git?.branch === 'string' && git.branch.trim() ? git.branch.trim().slice(0, 400) : undefined
-  return { id, cwd: p.cwd, source, person, ...(branch ? { branch } : {}) }
+  const sub = subOf(p, id)
+  return { id, cwd: p.cwd, source, person, ...(branch ? { branch } : {}), ...(sub ? { sub } : {}) }
+}
+
+/**
+ * Whether a meta row is a sub-agent's thread, and whose. As codex-rs writes `SessionMeta`
+ * (protocol/src/protocol.rs, read 2026-12-08):
+ *
+ *   id                 the thread's own id
+ *   session_id         "equal to the root thread's ID" — the conversation it belongs to
+ *   parent_thread_id   the thread that spawned it, when one did
+ *   source             `{ "subagent": { "thread_spawn": { "parent_thread_id", "depth", … } } }`
+ *                      for a spawned agent (`SessionSource::SubAgent`)
+ *   thread_source      `"subagent"` for one
+ *
+ * Any of them says it is one; the parent is the first of those that names a thread. Null for a
+ * top-level conversation — which is what an older record, with none of these, always is.
+ */
+function subOf(p: Record<string, unknown>, id: string): Meta['sub'] | null {
+  const thread = (value: unknown): string | null => (typeof value === 'string' && SESSION_ID.test(value) && value !== id ? value : null)
+  const source = typeof p.source === 'object' && p.source !== null ? (p.source as { subagent?: unknown }) : null
+  const spawn = typeof source?.subagent === 'object' && source.subagent !== null ? (source.subagent as { thread_spawn?: { parent_thread_id?: unknown } }).thread_spawn : undefined
+  const parent = thread(p.parent_thread_id) ?? thread(spawn?.parent_thread_id)
+  const root = typeof p.id === 'string' ? thread(p.session_id) : null
+  const spawned = source !== null && 'subagent' in source
+  if (!parent && !root && !spawned && p.thread_source !== 'subagent') return null
+  return { parent, root }
+}
+
+/** A conversation an id leads to: itself when top-level, its parent's conversation for a sub-agent's, or `orphan` when that cannot be found here. */
+export type Top = { id: string } | { orphan: string }
+
+/** How many parents up a sub-agent's conversation is looked for: Codex nests a few deep at most. */
+const MOST_DEPTH = 8
+
+/**
+ * The top-level conversation the thread `id` belongs to: `id` itself when it is one, the
+ * conversation that spawned it when it is a sub-agent's (its root, or else up its parents), or
+ * `orphan` when it is a sub-agent's whose parent has no record on this computer. Null when `id`
+ * itself has none. Only meta rows are read.
+ */
+export async function topOf(id: string, env: NodeJS.ProcessEnv = process.env): Promise<Top | null> {
+  if (!SESSION_ID.test(id)) return null
+  let now = id
+  const seen = new Set<string>()
+  for (let depth = 0; depth <= MOST_DEPTH; depth += 1) {
+    const file = await recordFile('', now, env)
+    if (!file) return now === id ? null : { orphan: id }
+    const sub = (await describe(file))?.meta?.sub
+    if (!sub) return { id: now }
+    seen.add(now)
+    /* The root, when it has a record, is the answer at once; otherwise the parent, and up. */
+    const root = sub.root && !seen.has(sub.root) && (await recordFile('', sub.root, env)) ? sub.root : null
+    const next = root ?? (sub.parent && !seen.has(sub.parent) ? sub.parent : null)
+    if (!next) return { orphan: id }
+    now = next
+  }
+  return { orphan: id }
 }
 
 /**
@@ -667,9 +733,19 @@ export function learnSession(opened: string, session: string): void {
 /** The conversation a run's own id was said to be (`learnSession`), or null. */
 export const learnedSession = (opened: string): string | null => LEARNED.get(opened) ?? null
 
+/**
+ * The conversation `id` is, once Codex has a record of it. A sub-agent's thread is never one of its
+ * own: it settles as the conversation that spawned it, and one whose parent is not here settles as
+ * nothing. A hook run inside a sub-agent names the sub-agent's thread, and so does a lock its
+ * process holds — this is where every one of those is turned back into the person's conversation.
+ */
 async function settled(projectPath: string, id: string): Promise<string | null> {
   const real = LEARNED.get(id) ?? id
-  return (await recordFile(projectPath, real)) ? real : null
+  if (!(await recordFile(projectPath, real))) return null
+  const top = await topOf(real)
+  if (!top || 'orphan' in top) return null
+  if (top.id !== real && LEARNED.get(id) === real) learnSession(id, top.id)
+  return top.id
 }
 
 /* ------------------------------------------------------------------------ *
@@ -1018,6 +1094,7 @@ export const PROGRAM: Program = {
   fresh,
   resume,
   settled,
+  topOf: (id) => topOf(id),
   sessions,
   install,
   installEnvironment,
