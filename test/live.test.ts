@@ -1673,7 +1673,8 @@ describe('the activity list a page passes to the host', () => {
       { id: B, state: 'working', label: expect.stringContaining(B.slice(-8)), place: { epic: 'thesis', parts: ['methods', 'results'], space: ['thesis'], kehikko: '4072c9e5' }, since: run.stateSince, detail: 'working', session: B, project: dir },
     ])
     w.runs.heard(B, secretOf(w.ptys[0]!), 'PermissionRequest')
-    expect(lists_.at(-1)![0]).toMatchObject({ state: 'attention', detail: expect.stringContaining('waiting for you') })
+    /* A PermissionRequest with no input names no tool: it can't tell, never a guess (the kit's `needsYouDetail`). */
+    expect(lists_.at(-1)![0]).toMatchObject({ state: 'attention', detail: 'can’t tell what it’s waiting for' })
     w.runs.heard(B, secretOf(w.ptys[0]!), 'Stop')
     /* Nothing declared and nothing set up to wake it: a stall (protocol 2.55.0). */
     expect(lists_.at(-1)![0]).toMatchObject({ state: 'attention', event: 'stalled', detail: 'stopped without finishing or asking' })
