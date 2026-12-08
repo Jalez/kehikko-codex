@@ -20,7 +20,7 @@ import { acceptTask, readJsonBody, readJsonRequest, vouchHost, type BodySource, 
 import { freshToken } from './doorConfig.ts'
 import { ID } from './manifest.ts'
 import type { Refusal, Run } from './live.ts'
-import { placeKey, type Place } from './place.ts'
+import { placeKey, spaceOf, type Place } from './place.ts'
 import type { Program, Running } from './program.ts'
 import { assign, disconnect, homeOf, placeAt, projectRoot, readPlaces, recordedIds, tokenFor, type NamedPlace, type Places } from './record.ts'
 
@@ -95,8 +95,8 @@ const json = (status: number, body: unknown): Reply => ({ status, body })
 
 /** The protocol's place as this module's: a kehikko by its key. Null is the project itself, with no epic. */
 export function placeFrom(place: ConversationPlace | null): NamedPlace {
-  if (!place) return { epic: null, parts: [], kehikko: null }
-  return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko ? { key: place.kehikko } : null }
+  if (!place) return { epic: null, parts: [], kehikko: null, space: [] }
+  return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko ? { key: place.kehikko } : null, space: spaceOf(place).map((id) => ({ id })) }
 }
 
 /**
@@ -107,7 +107,7 @@ export function placeFrom(place: ConversationPlace | null): NamedPlace {
 export function placeTo(key: string | null, places: Places | null = null): ConversationPlace | null {
   const place = key ? placeAt(places, key) : null
   if (!place) return null
-  return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko && 'key' in place.kehikko ? place.kehikko.key : null }
+  return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko && 'key' in place.kehikko ? place.kehikko.key : null, space: place.space.map((step) => step.id) }
 }
 
 /** The key a protocol place is filed under here, or null for no place. */

@@ -49,8 +49,8 @@ function record(id: string, cwd: string, said: string[], when: number, git?: { b
   utimesSync(file, new Date(when), new Date(when))
 }
 
-const PLACE = { epic: 'parser', parts: ['lexer'], kehikko: 'a1b2c3d4' }
-const OTHER = { epic: 'docs', parts: [], kehikko: 'a1b2c3d4' }
+const PLACE = { epic: 'parser', parts: ['lexer'], kehikko: 'a1b2c3d4', space: ['parser', 'lexer'] }
+const OTHER = { epic: 'docs', parts: [], kehikko: 'a1b2c3d4', space: ['docs'] }
 
 function stubRuns(more: Partial<HostNeeds['runs']> = {}): HostNeeds['runs'] & { told: (projectPath: string, assigned?: { key: string; session: string }) => void; heard: unknown[] } {
   const heard: unknown[] = []
@@ -195,7 +195,7 @@ describe('bring', () => {
   })
 
   test('a place filed under a kehikko’s row number is said without its kehikko, and never equals a from', () => {
-    expect(placeTo('epic=x;parts=-;kehikko=3')).toEqual({ epic: 'x', parts: [], kehikko: null })
+    expect(placeTo('epic=x;parts=-;kehikko=3')).toEqual({ epic: 'x', parts: [], kehikko: null, space: ['x'] })
     expect(placeTo(null)).toBeNull()
   })
 })
@@ -241,6 +241,7 @@ function world() {
     newId: () => OPENED,
     /* Codex names the conversation once its first prompt is in: here, as soon as it was spawned with one. */
     settled: async (projectPath, id) => (id === OPENED && held.get(projectPath)?.length ? REAL : null),
+    topOf: async (projectPath, id) => (held.get(projectPath)?.some((one) => one.id === id) ? { id } : null),
     sessions: async (projectPath) => held.get(projectPath) ?? [],
     environment: () => ({ PATH: '/bin' }),
   }
@@ -326,7 +327,7 @@ describe('start', () => {
     expect(said).toEqual({ outcome: 'started', session: 'h-0000', why: '', pending: true })
     expect(asked).toBeNull()
     expect(await report).toEqual({ session: 'h-0000', conversation: REAL, outcome: 'started', why: '' })
-    expect(asked).toEqual({ projectPath: dir, place: { epic: null, parts: [], kehikko: null }, brief: 'do the thing', title: 'The thing' })
+    expect(asked).toEqual({ projectPath: dir, place: { epic: null, parts: [], kehikko: null, space: [] }, brief: 'do the thing', title: 'The thing' })
   })
 
   test('the service declines at once when Codex is not installed', async () => {
