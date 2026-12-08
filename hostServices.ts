@@ -20,9 +20,9 @@ import { acceptTask, readJsonBody, readJsonRequest, vouchHost, type BodySource, 
 import { freshToken } from './doorConfig.ts'
 import { ID } from './manifest.ts'
 import type { Refusal, Run } from './live.ts'
-import { placeKey, readPlaceKey, type Place } from './place.ts'
+import { placeKey, type Place } from './place.ts'
 import type { Program, Running } from './program.ts'
-import { assign, disconnect, homeOf, projectRoot, readPlaces, recordedIds, tokenFor, type NamedPlace, type Places } from './record.ts'
+import { assign, disconnect, homeOf, placeAt, projectRoot, readPlaces, recordedIds, tokenFor, type NamedPlace, type Places } from './record.ts'
 
 /**
  * The two services the HOST asks of this module (protocol 2.88.0), when a person adopts a tracker
@@ -100,11 +100,12 @@ export function placeFrom(place: ConversationPlace | null): NamedPlace {
 }
 
 /**
- * This module's place as the protocol says one, or null. A place filed under a kehikko's row number
- * (an older host) has no key to say: its kehikko is said as none, and it never equals a `from`.
+ * This module's place as the protocol says one, or null. A place is filed by its space (protocol 2.133.0); the
+ * kehikko said is the one written beside it (`placeAt`). One last seen on a kehikko's row number (an older
+ * host) has no key to say: its kehikko is said as none.
  */
-export function placeTo(key: string | null): ConversationPlace | null {
-  const place = key ? readPlaceKey(key) : null
+export function placeTo(key: string | null, places: Places | null = null): ConversationPlace | null {
+  const place = key ? placeAt(places, key) : null
   if (!place) return null
   return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko && 'key' in place.kehikko ? place.kehikko.key : null }
 }
@@ -168,7 +169,7 @@ export async function findConversations(asked: ConversationsFindParams, needs: P
       lastActive: Math.max(0, Math.trunc(one.lastActive || 0)),
       match,
       reason: cut(reason, LIMITS.REASON),
-      place: placeTo(homeOf(places, one.id)),
+      place: placeTo(homeOf(places, one.id), places),
       running: mine.has(one.id) || elsewhere.has(one.id),
     })
   }
@@ -202,20 +203,20 @@ export async function bringConversation(asked: { project: string; session: strin
   const fresh = readPlaces(root.value)
   if (!fresh.ok) return { outcome: 'declined', place: null, resumed: false, why: cut(fresh.error, LIMITS.REASON) }
   const now = homeOf(fresh.value, id)
-  if (now !== keyOf(asked.from)) return { outcome: 'elsewhere', place: placeTo(now), resumed: false, why: '' }
+  if (now !== keyOf(asked.from)) return { outcome: 'elsewhere', place: placeTo(now, fresh.value), resumed: false, why: '' }
   const resumed = Boolean(needs.runs.find(id))
   const to = keyOf(asked.to)
-  if (to === now) return { outcome: 'brought', place: placeTo(now), resumed, why: '' }
+  if (to === now) return { outcome: 'brought', place: placeTo(now, fresh.value), resumed, why: '' }
 
   if (asked.to) {
     const written = assign(root.value, placeFrom(asked.to), id)
-    if (!written.ok) return { outcome: 'declined', place: placeTo(now), resumed: false, why: cut(written.error, LIMITS.REASON) }
+    if (!written.ok) return { outcome: 'declined', place: placeTo(now, fresh.value), resumed: false, why: cut(written.error, LIMITS.REASON) }
     /* Its token, so the doors of a session this module gives them to know its place now (as `$kehikot-here`). */
     tokenFor(root.value, id, freshToken)
     needs.runs.told(root.value, { key: to!, session: id })
   } else {
     const written = disconnect(root.value, id)
-    if (!written.ok) return { outcome: 'declined', place: placeTo(now), resumed: false, why: cut(written.error, LIMITS.REASON) }
+    if (!written.ok) return { outcome: 'declined', place: placeTo(now, fresh.value), resumed: false, why: cut(written.error, LIMITS.REASON) }
     needs.runs.told(root.value)
   }
   return { outcome: 'brought', place: asked.to ?? null, resumed, why: '' }
