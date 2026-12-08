@@ -89,6 +89,19 @@ describe('context.sh, from a session’s own folder', () => {
     expect(JSON.stringify(heard)).not.toContain('tighten')
   })
 
+  test('between tool calls (Jalez/kehikko#558): the session’s own tool call asks; a subagent’s asks nothing', async () => {
+    const dir = await plugin()
+    heard.length = 0
+    const between = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'Kehikot: a message.' } })
+    answer = { status: 200, body: between }
+    const tool = (more: Record<string, unknown> = {}) => JSON.stringify({ session_id: SESSION, turn_id: 't1', hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'call-1', tool_input: { command: 'echo "agent_id": 1' }, ...more })
+    expect(await ran(dir, 'PostToolUse', tool())).toEqual({ code: 0, out: `${between}\n` })
+    expect(heard.map((one) => one.url)).toEqual([`/api/context?event=PostToolUse&session=${SESSION}`])
+    heard.length = 0
+    expect(await ran(dir, 'PostToolUse', tool({ agent_id: 'agent-1', agent_type: 'explorer' }))).toEqual({ code: 0, out: '' })
+    expect(heard).toHaveLength(0)
+  })
+
   test('an answer with nothing in it prints nothing, and is not asked again elsewhere', async () => {
     const registration = join(scratch, 'registration-204.json')
     writeFileSync(registration, JSON.stringify({ id: 'kehikot.codex', url: origin }))

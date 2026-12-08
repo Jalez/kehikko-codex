@@ -1,3 +1,4 @@
+import type { BetweenTools } from 'kehikot-agent-kit/serve/between-tools'
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -88,10 +89,18 @@ export interface ContextNeeds {
   workQueue?(): Promise<WorkQueue | null>
   /** This process's start (`BOOT`), for the marker that says a session outlived a restart; a test passes its own. */
   boot?: string
+  /** When a session asks again between its tool calls (`kehikot-agent-kit/serve/between-tools`). Absent: at every one. */
+  between?: BetweenTools
 }
 
-export type ContextEvent = 'SessionStart' | 'UserPromptSubmit' | 'SubagentStart'
-const EVENTS: readonly ContextEvent[] = ['SessionStart', 'UserPromptSubmit', 'SubagentStart']
+/**
+ * `PostToolUse` (Jalez/kehikko#558): between two tool calls of a turn the session is told what it would be told
+ * at a prompt — a message or notice that came during the turn reaches it now, not at its next prompt. The host is
+ * asked only when it knocked for the project since the session was last told, or once a minute (the agent kit's
+ * `betweenTools`).
+ */
+export type ContextEvent = 'SessionStart' | 'UserPromptSubmit' | 'SubagentStart' | 'PostToolUse'
+const EVENTS: readonly ContextEvent[] = ['SessionStart', 'UserPromptSubmit', 'SubagentStart', 'PostToolUse']
 
 /** What a hook prints for Codex to add to the model's context. */
 export interface HookAnswer {
@@ -295,9 +304,11 @@ export async function context(asked: { event: string; session: string; token: st
   if (!root.ok) return null
   const projectPath = root.value
 
+  /* Between tool calls (#558): nothing to file, and the host is asked only when there may be news. */
+  if (event === 'PostToolUse' && needs.between && !needs.between.due(token, projectPath)) return null
   /* A prompt was sent: the conversation exists, or is about to. A start of one the record holds already (resumed, woken) is filed at once. */
   if (event === 'UserPromptSubmit') await fileSoon(projectPath, started.place, session, token, needs)
-  else await autoFile(projectPath, started.place, session, token, needs)
+  else if (event !== 'PostToolUse') await autoFile(projectPath, started.place, session, token, needs)
 
   /* Where it belongs now: the record's say, else where it was started (it is filed there at its first prompt). */
   const read = readPlaces(projectPath)
@@ -312,6 +323,8 @@ export async function context(asked: { event: string; session: string; token: st
   const hostDoor = answer?.doors.find((door) => door.module === 'kehikko')?.name ?? null
   /* The guards of the modules placed there (protocol 2.61.0), for the shell hook: asked anyway, kept fresh at every prompt. */
   if (answer) needs.keepGuards?.(token, answer.guards ?? [])
+  /* What the host had for it is handed now; between tool calls it waits for a knock or the minute again. */
+  if (answer) needs.between?.told(token)
 
   /* The words are the protocol's, the same for every agent module; this module only delivers them. */
   const file = needs.toldFile(token)
