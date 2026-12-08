@@ -1,3 +1,5 @@
+import { inRecordedFolders } from './runFolder.ts'
+import { waitingWords } from 'kehikot-agent-kit/serve/needs-you'
 import { PLACE_FACTS_PARAM, PROJECT_ID, doorContext, doorSpace, epicPartsOf, manifestSchema, readTellFinished, tellFinishedTool, type Manifest } from 'kehikot-module-protocol'
 import { answerMessageTool, callToken, deliveryReply, messageToolsFor, establishBuild, hostHasProject, hostVouches, refuseTicket, sameTicket, settingsDoor, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
@@ -11,6 +13,9 @@ import { here } from './here.ts'
 import { placeSpace } from './spaces.ts'
 import { isSkillPath, serveFrom, skillAt, skillDeclarations } from './skills.ts'
 import { contextWords, costSaid, percentOf, type Context } from './meter.ts'
+
+/** The program, asked about each conversation in the folder it ran in (the kit's `inFolders`). */
+const FOLDERED = inRecordedFolders(PROGRAM)
 
 /**
  * The HTTP doors, as one function: `answer` takes a request and returns a
@@ -259,7 +264,7 @@ export function runOf(live: readonly Run[], id: string): Run | undefined {
 }
 
 /** A state in words an agent reads without the key to `needs-you`. */
-const DOING = { working: 'working on a turn', 'needs-you': 'waiting for its person (a permission or an answer)', finished: 'its turn is over; at its prompt' } as const
+const DOING = { working: 'working on a turn', 'needs-you': 'waiting for its person', finished: 'its turn is over; at its prompt' } as const
 
 /** A running session's state, as the fields a row carries: nothing when nothing is known. */
 const stated = (run: Run | undefined): { state?: State; since?: number } => (run?.state ? { state: run.state, since: run.stateSince } : {})
@@ -318,7 +323,7 @@ export async function listing(
   projectPath: string,
   key: string,
   runs: Runs = theRuns(),
-  program: Program = PROGRAM,
+  program: Program = FOLDERED,
   /** The project's permanent id (`context.projectId`), when the page has one: what a run is matched by. */
   projectId: string | null = null,
 ): Promise<Listing | { ok: false; error: string }> {
@@ -575,7 +580,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<string
   const read = readPlaces(root.value)
   if (!read.ok) throw new Error(read.error)
   const epic = named.epic
-  const recorded = await PROGRAM.sessions(root.value, recordedIds(read.value))
+  const recorded = await FOLDERED.sessions(root.value, recordedIds(read.value))
   const held = new Map(recorded.map((one) => [one.id, one]))
   const runs = theRuns()
   const live = runs.sessions()
@@ -593,7 +598,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<string
       firstPrompt: held.get(id)?.label || kept?.label || '',
       lastActive: at ? new Date(at).toISOString() : (kept?.lastActive ?? null),
       running: Boolean(run),
-      ...(run?.state ? { state: run.state, doing: DOING[run.state], since: new Date(run.stateSince).toISOString() } : {}),
+      ...(run?.state ? { state: run.state, doing: run.state === 'needs-you' ? `waiting for its person: ${waitingWords(run.waiting)}` : DOING[run.state], since: new Date(run.stateSince).toISOString() } : {}),
       ...(elsewhere ? { runningElsewhere: { kind: elsewhere.called || elsewhere.kind, since: elsewhere.since ? new Date(elsewhere.since).toISOString() : null, pid: elsewhere.pid, cwd: elsewhere.cwd } } : {}),
       ...(held.has(id) || run ? {} : { missing: true }),
       ...(contexts.get(id) ? { context: contextSaid(contexts.get(id)!) } : {}),
@@ -747,6 +752,8 @@ export async function answer(
       query.get('event') ?? '',
       PROGRAM.isId(thread) ? thread : null,
       agent ? { id: agent.slice(0, 64), type: query.get('type')?.slice(0, 64) ?? null } : null,
+      /* The hook's own input, on PermissionRequest only: a few words of the tool and its command are kept (`waitingOf`), nothing else. */
+      query.get('event') === 'PermissionRequest' ? body : undefined,
     )
     return took ? { status: 204, body: null } : bad('that is not a running session’s own report', 403)
   }

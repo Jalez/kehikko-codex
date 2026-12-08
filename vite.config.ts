@@ -1,3 +1,4 @@
+import { inRecordedFolders } from './runFolder.ts'
 import { resolve } from 'node:path'
 
 import tailwindcss from '@tailwindcss/vite'
@@ -58,7 +59,7 @@ function hostRoutes(): Plugin {
     name: 'codex-host-routes',
     apply: 'serve',
     configureServer(server) {
-      server.middlewares.use(hostMiddleware(() => ({ program: PROGRAM, runs: theRuns() })))
+      server.middlewares.use(hostMiddleware(() => ({ program: inRecordedFolders(PROGRAM), runs: theRuns() })))
     },
   }
 }

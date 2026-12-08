@@ -191,7 +191,8 @@ export const MANIFEST: Manifest = manifestSchema.parse({
       start: '/api/tasks/start',
       view: '/app?session={session}',
       stop: '/api/tasks/stop',
-      takes: ['prepare'],
+      /* `folder` (protocol 2.117.0): a task runs in the space's worktree it was sent, and is resumed there (the kit's `serve/folder`). */
+      takes: ['folder', 'prepare'],
       reads: 'Codex runs in its read-only sandbox with approvals never, on every start and resume: its commands and patches can read and write nothing; its Kehikot doors list it only tools that read.',
     },
     /* Messaging is the host's (protocol 2.96.0); this module delivers to its conversations and places an outside one (`$kehikot-here`). */
