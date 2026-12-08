@@ -1,3 +1,4 @@
+import { topOf as kitTopOf, type Lineage, type Top } from 'kehikot-agent-kit/serve/top'
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { accessSync, constants, realpathSync, statSync } from 'node:fs'
@@ -167,8 +168,8 @@ export interface Program {
   /** Protocol 2.126.0: the flags that hold a run to reading, added to every start and resume of a conversation that only reads. */
   readOnly?(): string[]
   settled(projectPath: string, id: string, since: number): Promise<string | null>
-  /** The top-level conversation a recorded id belongs to (`topOf`): a sub-agent's thread is resumed through its parent. Absent: every id is its own. */
-  topOf?(id: string): Promise<Top | null>
+  /** The top-level conversation a recorded id belongs to (the kit's sub-agent rule, `topOf`): a sub-agent's thread is resumed through its parent. */
+  topOf(projectPath: string, id: string): Promise<Top | null>
   sessions(projectPath: string, also?: readonly string[]): Promise<Recorded[]>
   install(env?: NodeJS.ProcessEnv): Install
   /** The environment the installer runs in: the one given, with the places `npm` and `brew` live added to PATH. */
@@ -564,35 +565,28 @@ function subOf(p: Record<string, unknown>, id: string): Meta['sub'] | null {
   return { parent, root }
 }
 
-/** A conversation an id leads to: itself when top-level, its parent's conversation for a sub-agent's, or `orphan` when that cannot be found here. */
-export type Top = { id: string } | { orphan: string }
-
-/** How many parents up a sub-agent's conversation is looked for: Codex nests a few deep at most. */
-const MOST_DEPTH = 8
+/** A conversation an id leads to: the agent kit's (`kehikot-agent-kit/serve/top`). */
+export type { Top } from 'kehikot-agent-kit/serve/top'
 
 /**
- * The top-level conversation the thread `id` belongs to: `id` itself when it is one, the
- * conversation that spawned it when it is a sub-agent's (its root, or else up its parents), or
- * `orphan` when it is a sub-agent's whose parent has no record on this computer. Null when `id`
- * itself has none. Only meta rows are read.
+ * Whose conversation a recorded thread is, for the kit's sub-agent rule: `undefined` when Codex has no record
+ * of it, `null` for a top-level conversation, its parent and root for a sub-agent's (`subOf`). Only meta
+ * rows are read.
+ */
+export async function lineageOf(id: string, env: NodeJS.ProcessEnv = process.env): Promise<Lineage | null | undefined> {
+  if (!SESSION_ID.test(id)) return undefined
+  const file = await recordFile('', id, env)
+  if (!file) return undefined
+  return (await describe(file))?.meta?.sub ?? null
+}
+
+/**
+ * The top-level conversation the thread `id` belongs to (the kit's rule): `id` itself when it is one, the
+ * conversation that spawned it when it is a sub-agent's (its root, or else up its parents), or `orphan`
+ * when that is not on this computer. Null when `id` itself has none.
  */
 export async function topOf(id: string, env: NodeJS.ProcessEnv = process.env): Promise<Top | null> {
-  if (!SESSION_ID.test(id)) return null
-  let now = id
-  const seen = new Set<string>()
-  for (let depth = 0; depth <= MOST_DEPTH; depth += 1) {
-    const file = await recordFile('', now, env)
-    if (!file) return now === id ? null : { orphan: id }
-    const sub = (await describe(file))?.meta?.sub
-    if (!sub) return { id: now }
-    seen.add(now)
-    /* The root, when it has a record, is the answer at once; otherwise the parent, and up. */
-    const root = sub.root && !seen.has(sub.root) && (await recordFile('', sub.root, env)) ? sub.root : null
-    const next = root ?? (sub.parent && !seen.has(sub.parent) ? sub.parent : null)
-    if (!next) return { orphan: id }
-    now = next
-  }
-  return { orphan: id }
+  return kitTopOf(id, (one) => lineageOf(one, env))
 }
 
 /**
@@ -702,11 +696,8 @@ export function headOf(id: string, _held?: ReadonlyMap<string, Recorded>, _live?
   return id
 }
 
-/** A place's name: one line, no control characters, never starting with a dash, short. */
-export function sessionName(words: readonly (string | null | undefined)[]): string {
-  const said = words.map((one) => (one ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' · ')
-  return said.replace(/^-+\s*/, '').slice(0, 120)
-}
+/** A place's name: one line, no control characters, never starting with a dash, short (the agent kit's). */
+export { sessionName } from 'kehikot-agent-kit/serve/names'
 
 /* ------------------------------------------------------------------------ *
  * A new session's id, which Codex chooses
@@ -1094,7 +1085,7 @@ export const PROGRAM: Program = {
   fresh,
   resume,
   settled,
-  topOf: (id) => topOf(id),
+  topOf: (_projectPath, id) => topOf(id),
   sessions,
   install,
   installEnvironment,
