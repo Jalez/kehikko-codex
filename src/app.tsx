@@ -55,6 +55,8 @@ const RESTED = 4001
 const ELSEWHERE = 4409
 /** Ended on the person's press to be resumed in the project's new folder: the view opens it again at once. */
 const MOVED = 4002
+/** What the place recorded is a helper agent's thread whose conversation is not on this computer. Nothing was started: the person is offered a new conversation. */
+const ORPHANED = 4410
 
 /** Try again: ask whether this module's own server is there now. The standing it reports is what redraws. */
 const knock = () => void probeServer()
@@ -908,7 +910,7 @@ export function Sessions({
     moved: terminal && view && movedTo && !ended && !cover ? { to: movedTo, notMoved, working, canRestart: Boolean(view.session && api.restart) } : null,
     doors: terminal && view && doorsLine && !ended && !cover ? { added: doorsLine.added, removed: doorsLine.removed, working } : null,
     folders: terminal && view && foldersLine && !ended && !cover ? { working } : null,
-    ended: terminal && ended && !cover && view ? { why: ended.why } : null,
+    ended: terminal && ended && !cover && view ? { why: ended.why, ...(ended.code === ORPHANED ? { fresh: true } : {}) } : null,
     installFailed: installing?.failed && !cover && here ? { failed: installing.failed, log } : null,
   }
   const footer = drawsFooter ? footerItems(footState) : null
@@ -964,6 +966,11 @@ export function Sessions({
     if (item === FOOT.RESUME) {
       if (!footState.ended || !view) return 'There is no ended session to resume.'
       open(view.session)
+      return true
+    }
+    if (item === FOOT.START_NEW) {
+      if (!footState.ended?.fresh) return 'There is nothing here that needs a new conversation.'
+      open(null, false, true)
       return true
     }
     if (item === FOOT.TRY_AGAIN) {
@@ -1304,9 +1311,15 @@ export function Sessions({
         <div className="flex items-center justify-between gap-2 border-t px-2 py-1" data-ended>
           <span className="text-muted-foreground truncate text-[11px]">{ended.why}</span>
           <span className="flex shrink-0 gap-1">
-            <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => open(view.session)}>
-              Resume
-            </Button>
+            {ended.code === ORPHANED ? (
+              <Button size="sm" variant="outline" className="h-6 px-2 text-xs" data-start-new onClick={() => open(null, false, true)}>
+                Start a new conversation
+              </Button>
+            ) : (
+              <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => open(view.session)}>
+                Resume
+              </Button>
+            )}
           </span>
         </div>
       )}

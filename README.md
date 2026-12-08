@@ -218,6 +218,21 @@ Checked on 2026-11-10 against the `rust-v0.166.0` source and the hooks docs
 - `SubagentStart` exists, is handed the parent's `session_id`, `agent_id` and `agent_type`, and
   adds `hookSpecificOutput.additionalContext` to the subagent's context.
 
+### A subagent's thread is never a place's conversation
+
+Codex refuses to resume a multi-agent v2 subagent by itself ("cannot resume an unloaded multi-agent
+v2 sub-agent through its parent"), so a place only ever records a top-level conversation:
+
+- A hook run inside a subagent carries `agent_id`; `tell.sh` then says no conversation id at all.
+- Whatever id does arrive (a hook, a lock held by the process) settles as its top-level conversation
+  (`topOf` in program.ts), read from the thread's own meta row as codex-rs writes `SessionMeta`:
+  `session_id` is the root thread's id, `parent_thread_id` the parent, and
+  `source.subagent.thread_spawn.parent_thread_id` or `thread_source: "subagent"` mark a spawned agent.
+- A record from before that names a subagent's thread is opened as its parent — resumed, or the
+  "open in another process" question when the parent runs elsewhere — and rewritten to the parent.
+  When the parent is not on this computer nothing is started, and the page says so and offers a new
+  conversation.
+
 ## A step's record
 
 A conversation Kehikot started for a step (`agent.tasks`'s `start` with `step`) adds each of its turns to

@@ -16,7 +16,8 @@
 #     conversation's id is Codex's own choice, and `/clear` makes another).
 #     Of what Codex supplies on standard input — the prompt, the tool's input,
 #     the last answer — nothing else is read, carried, stored or shown, but a
-#     subagent's thread id and role on SubagentStart and SubagentStop.
+#     subagent's thread id and role on SubagentStart and SubagentStop. A hook
+#     run inside a subagent (its input names `agent_id`) says no id at all.
 #   - Nothing is interpolated into a command. The values come from this
 #     module's own environment and the id is checked for its exact spelling;
 #     the secret never appears on a command line: it goes to curl on a pipe, so
@@ -63,8 +64,13 @@ if [ ! -t 0 ]; then
       case $kind in *[!A-Za-z0-9:._-]*) kind= ;; esac
       ;;
     *)
-      thread=$(printf '%s' "$input" | "$sed" -n 's/.*"session_id" *: *"\([0-9a-f-]\{36\}\)".*/\1/p')
-      case $thread in *[!0-9a-f-]*) thread= ;; esac
+      # A hook run inside a subagent (codex-rs hands it `agent_id`) names the subagent's thread,
+      # never the person's conversation: no id is said for it.
+      case $input in *'"agent_id"'*) ;; *)
+        thread=$(printf '%s' "$input" | "$sed" -n 's/.*"session_id" *: *"\([0-9a-f-]\{36\}\)".*/\1/p')
+        case $thread in *[!0-9a-f-]*) thread= ;; esac
+        ;;
+      esac
       ;;
   esac
 fi

@@ -2,10 +2,11 @@ import { keep } from '../agentSkills.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 
 import { listing, runOf, type Listing } from '../doors.ts'
-import { CLOSED, Runs, activityRows, keptProjects, deliveryOf, sameProject, TELL_ENV, TICKET, fenced, headless, opening, quoted, readPlace, sayable, tellLine, type Follower, type RunsOptions, type Notice, type Opening, type Pty, type Run, type Stated, type Viewer } from '../live.ts'
+import { CLOSED, ORPHANED, Runs, activityRows, keptProjects, deliveryOf, sameProject, TELL_ENV, TICKET, fenced, headless, opening, quoted, readPlace, sayable, tellLine, type Follower, type RunsOptions, type Notice, type Opening, type Pty, type Run, type Stated, type Viewer } from '../live.ts'
 import { placeKey } from '../place.ts'
 import { HANDED_OFF, RESEARCH_LINE, SELF as CONTEXT_SELF, handedOff, unguardedHook as UNGUARDED, type GuardAnswer } from '../context.ts'
 import { WORK_QUEUE_FRESH_MS } from '../workQueue.ts'
@@ -14,7 +15,7 @@ import { KEHIKKO_SKILLS_HEAD, KEHIKKO_SKILLS_TOOL, NOT_LOADED, NOTES_VERSION, UP
 import { freshToken } from '../doorConfig.ts'
 import { TURN_REMINDER, activityItemsSchema, messageReadResult } from 'kehikot-module-protocol'
 import { messageDelivery } from 'kehikot-module-protocol/serve'
-import { PROGRAM, TELLS, hookHash, type Active, type Program, type Recorded } from '../program.ts'
+import { PROGRAM, TELLS, hookHash, sessionsRoot, type Active, type Program, type Recorded } from '../program.ts'
 import { assign, detach, ignore, readPlaces, readSettings, sessionsAt, tokenFor, writeSettings, type NamedPlace } from '../record.ts'
 import type { DoorsAsked, HostPlace, ModuleOn, SessionDoor } from '../doorConfig.ts'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -4332,5 +4333,101 @@ describe('the project’s other folders (“Other folders sessions may work in�
     expect(viewer.said.at(-1)).toEqual({ session: A, folders: 'same' })
     expect(w.runs.restartIn(A, 'folders')).toBe(true)
     expect(w.logged.some((line) => line.includes('with the project’s other folders now'))).toBe(true)
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * A sub-agent's thread (Codex multi-agent v2) is never a place's conversation
+ * ------------------------------------------------------------------ */
+
+describe('a sub-agent’s thread', () => {
+  /** A rollout in the scratch CODEX_HOME, with the meta row codex-rs writes: a spawned agent's names its parent. */
+  const rolloutOf = (id: string, cwd: string, parent: string | null = null) => {
+    const dir = join(sessionsRoot(), '2026', '12', '08')
+    mkdirSync(dir, { recursive: true })
+    const sub = parent ? { session_id: parent, parent_thread_id: parent, thread_source: 'subagent', source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 1 } } } } : { session_id: id, source: 'cli', thread_source: 'user' }
+    writeFileSync(join(dir, `rollout-2026-12-08T15-52-02-${id}.jsonl`), `${JSON.stringify({ timestamp: '2026-12-08T13:52:02.000Z', type: 'session_meta', payload: { id, cwd, ...sub } })}\n`)
+  }
+  /** A world whose program settles ids as the real one does, from those rollouts. */
+  const real = (options: Parameters<typeof world>[0] = {}) => {
+    const w = world(options)
+    w.program.settled = (projectPath, id, since) => PROGRAM.settled(projectPath, id, since)
+    /* The scratch CODEX_HOME is shared with other test files, which write records under the world's fixed ids. */
+    w.program.newId = () => randomUUID()
+    return w
+  }
+
+  test('an old record naming one resumes the conversation that spawned it, and the record is rewritten to it', async () => {
+    const dir = project()
+    const parent = randomUUID()
+    const child = randomUUID()
+    rolloutOf(parent, dir)
+    rolloutOf(child, dir, parent)
+    assign(dir, HERE, child)
+    const w = real()
+    const viewer = new Watcher()
+    const run = await w.runs.open(ask(dir, child), viewer)
+    expect(isRun(run)).toBe(true)
+    /* Never `codex resume <child>`, which Codex refuses for an unloaded sub-agent. */
+    expect(w.ptys[0]!.args).toEqual(['resume', parent])
+    expect(viewer.said[0]).toEqual({ session: parent })
+    expect(viewer.said.find((one) => one.opened)).toMatchObject({ opened: 'resumed', session: parent })
+    expect(listed(dir)).toEqual([parent])
+    expect(w.logged.some((line) => line.includes(`${child} is a sub-agent's thread`))).toBe(true)
+  })
+
+  test('one whose parent is running in another process is the parent’s “open elsewhere” question, and nothing is started', async () => {
+    const dir = project()
+    const parent = randomUUID()
+    const child = randomUUID()
+    rolloutOf(parent, dir)
+    rolloutOf(child, dir, parent)
+    assign(dir, HERE, child)
+    const w = real()
+    w.elsewhere.push({ session: parent, kind: 'interactive', called: 'a Codex process', handle: null, pid: 5151, cwd: dir, startedAt: null, name: '' })
+    const viewer = new Watcher()
+    expect(await w.runs.open(ask(dir, child), viewer)).toMatchObject({ code: CLOSED.elsewhere })
+    expect(w.ptys).toHaveLength(0)
+    expect(viewer.said.find((one) => one.elsewhere)).toMatchObject({ session: parent, elsewhere: { pid: 5151 } })
+    expect(listed(dir)).toEqual([parent])
+  })
+
+  test('one whose parent is not on this computer is said in plain words, with a new conversation offered, and nothing is started', async () => {
+    const dir = project()
+    const child = randomUUID()
+    rolloutOf(child, dir, randomUUID())
+    assign(dir, HERE, child)
+    const w = real()
+    const opened = await w.runs.open(ask(dir, child), new Watcher())
+    expect(opened).toEqual({ code: CLOSED.orphaned, why: ORPHANED })
+    expect(ORPHANED).toContain('Start a new conversation')
+    /* A close reason is cut at 123 bytes: the whole sentence fits. */
+    expect(sayable(ORPHANED)).toBe(ORPHANED)
+    expect(ORPHANED).not.toMatch(/thread\/|-32600|rollout|\.jsonl/)
+    expect(w.ptys).toHaveLength(0)
+  })
+
+  test('a hook run inside a sub-agent never records its thread: not for a new conversation, and not as a move of a running one', async () => {
+    const dir = project()
+    const parent = randomUUID()
+    const child = randomUUID()
+    rolloutOf(parent, dir)
+    rolloutOf(child, dir, parent)
+    const w = real(TOLD)
+    /* A new conversation: its first hook to arrive is a sub-agent's (as a lock or a hook may say it). */
+    const run = (await w.runs.open(ask(dir, null), new Watcher())) as Run
+    await settle()
+    expect(w.runs.heard(run.id, secretOf(w.ptys[0]!), 'PreToolUse', child)).toBe(true)
+    /* Settling reads the records: waited for, not timed, so a busy machine does not fail it. */
+    for (let tries = 0; tries < 200 && !(run.settled && listed(dir).length); tries += 1) await settle()
+    expect(run.settled).toBe(parent)
+    expect(listed(dir)).toEqual([parent])
+    /* Settled on the parent: the sub-agent's thread said again is not a `/clear` to follow. */
+    expect(w.runs.heard(run.id, secretOf(w.ptys[0]!), 'PostToolUse', child)).toBe(true)
+    for (let tries = 0; tries < 8; tries += 1) await settle()
+    expect(run.settled).toBe(parent)
+    expect(listed(dir)).toEqual([parent])
+    const read = readPlaces(dir)
+    expect(read.ok && Object.hasOwn(read.value.sessions, child)).toBe(false)
   })
 })

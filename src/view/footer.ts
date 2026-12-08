@@ -26,6 +26,7 @@ export const FOOT = {
   RESTART_DOORS: 'restart-doors',
   RESTART_FOLDERS: 'restart-folders',
   RESUME: 'resume',
+  START_NEW: 'start-new',
   TRY_AGAIN: 'try-again',
   COPY_HERE: 'copy-here',
   DISMISS_DISCONNECTED: 'dismiss-disconnected',
@@ -65,8 +66,8 @@ export interface FooterState {
   doors: { added: string[]; removed: string[]; working: boolean } | null
   /** The project's other folders changed while the session ran (folders.ts): they apply when it restarts. */
   folders?: { working: boolean } | null
-  /** The session on screen has ended, and why. */
-  ended: { why: string } | null
+  /** The session on screen has ended, and why; `fresh` when it cannot be resumed and a new conversation is what is offered. */
+  ended: { why: string; fresh?: boolean } | null
   /** The install did not finish: why, and whether its log is on screen. */
   installFailed: { failed: string; log: boolean } | null
 }
@@ -179,7 +180,8 @@ export function footerItems(state: FooterState): FooterItemInput[] {
   if (state.ended) {
     const why = state.ended.why || 'The session ended.'
     items.push({ kind: 'text', id: 'ended', text: said(why), tooltip: tip(why) })
-    items.push({ kind: 'run', id: FOOT.RESUME, label: 'Resume', icon: 'play', align: 'end' })
+    if (state.ended.fresh) items.push({ kind: 'run', id: FOOT.START_NEW, label: 'Start a new conversation', icon: 'play', align: 'end' })
+    else items.push({ kind: 'run', id: FOOT.RESUME, label: 'Resume', icon: 'play', align: 'end' })
   }
   if (state.installFailed) {
     const words = state.installFailed.failed || 'The install did not finish.'

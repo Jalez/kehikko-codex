@@ -89,6 +89,12 @@ describe('the footer declared', () => {
     expect(byId(parsed({ ...none, ended: { why: 'the session ended (0)' } }), FOOT.RESUME)).toMatchObject({ kind: 'run', label: 'Resume', icon: 'play' })
   })
 
+  test('a conversation that cannot be resumed (a helper agent’s whose conversation is gone) offers a new one instead of Resume', () => {
+    const items = parsed({ ...none, ended: { why: 'This was a helper agent inside a conversation that is not on this computer. Start a new conversation.', fresh: true } })
+    expect(byId(items, FOOT.START_NEW)).toMatchObject({ kind: 'run', label: 'Start a new conversation' })
+    expect(byId(items, FOOT.RESUME)).toBeUndefined()
+  })
+
   test('the fullest footer fits the protocol’s limits, and narrow it keeps the context and folds the rest', () => {
     const items = parsed({
       line: { context: compacting, ready: null, said: 'Clear sent: a new conversation starts here.' },

@@ -99,6 +99,16 @@ describe('the report a session’s program makes', () => {
     expect(heard.map((one) => one.url)).toEqual([`/api/state?event=Stop&session=${SESSION}`, `/api/state?event=Stop&session=${SESSION}`, `/api/state?event=Stop&session=${SESSION}`])
   })
 
+  test('a hook run inside a subagent names no conversation: its `session_id` is the subagent’s thread, never the person’s', async () => {
+    const child = '019a0000-0000-7000-8000-000000000002'
+    heard.length = 0
+    /* As codex-rs hands PreToolUse inside a spawned agent: `agent_id` beside the thread. */
+    await ran('/bin/sh', [TELL, 'PreToolUse'], env(), JSON.stringify({ session_id: child, turn_id: 't', agent_id: child, agent_type: 'worker', tool_name: 'Bash', tool_input: { command: 'ls' } }))
+    /* A prompt that only mentions the key is still the person's own hook. */
+    await ran('/bin/sh', [TELL, 'UserPromptSubmit'], env(), JSON.stringify({ session_id: THREAD, prompt: 'what is \"agent_id\"?' }))
+    expect(heard.map((one) => one.url)).toEqual([`/api/state?event=PreToolUse&session=${SESSION}`, `/api/state?event=UserPromptSubmit&session=${SESSION}&thread=${THREAD}`])
+  })
+
   test('on SubagentStart and SubagentStop it sends the subagent’s thread and role, and never a conversation id', async () => {
     const child = '019a0000-0000-7000-8000-000000000001'
     const payload = (event: string) =>
