@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { MODULE_ID, WELL_KNOWN, moduleSkillsSchema, skillPath } from 'kehikot-module-protocol'
 import { readRegistration, registryDir } from 'kehikot-module-protocol/serve'
+import { writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
 
 import { ID } from './manifest.ts'
 import { home } from './program.ts'
@@ -203,10 +204,19 @@ export function alive(holder: Holder): boolean {
 
 const stamp = () => new Date().toISOString()
 
+/** How a marker is read and written: beside it under a name of its own, then renamed into place, so it is never half a marker. */
+const MARKER_FILES: TextFiles = {
+  read: (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null),
+  write: (file, text) => {
+    const tmp = `${file}.${randomBytes(6).toString('hex')}`
+    writeFileSync(tmp, text, { mode: 0o644 })
+    renameSync(tmp, file)
+  },
+}
+
+/** A skill's marker, written only when it would say something else (`writeWhenChanged`): a session that holds what it held already writes nothing. */
 function writeMarker(dir: string, marker: AgentMarker): void {
-  const tmp = join(dir, `${MARKER}.${randomBytes(6).toString('hex')}`)
-  writeFileSync(tmp, `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o644 })
-  renameSync(tmp, join(dir, MARKER))
+  writeWhenChanged(MARKER_FILES, join(dir, MARKER), `${JSON.stringify(marker, null, 2)}\n`)
 }
 
 /** A whole folder written beside `root/<name>` and renamed into place. */

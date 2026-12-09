@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { CLI_TOOLS, WELL_KNOWN, isKehikkoBound, missingNeeds, moduleSkillsSchema, needSaid, skillPath, skillTextIssue, type EverywhereSkill, type KehikkoSkill, type ModuleSkill, type ProvidingManifest } from 'kehikot-module-protocol'
 import { originFor, preferred, registryDir } from 'kehikot-module-protocol/serve'
+import { writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
 
 import { KEHIKKO_OWN, agentsSkillsDir, keep, othersInstalled, sweep, type Wanted } from './agentSkills.ts'
 import { configDirOf, type SessionDoor } from './doorConfig.ts'
@@ -612,6 +613,22 @@ export const GUARD_MATCHER = `^(${Object.keys(CLI_TOOLS.codex).join('|')})$`
 /** Where a session's folder keeps what `guard.sh` prints when Kehikot does not answer. */
 export const UNGUARDED_FILE = join('kehikot', 'unguarded')
 
+/** How that line is written: to a temporary file and renamed, as a hook may be reading it; not at all when it says the same (`writeWhenChanged`). */
+const UNGUARDED_FILES: TextFiles = {
+  read: (file) => {
+    try {
+      return readFileSync(file, 'utf8')
+    } catch {
+      return null
+    }
+  },
+  write: (file, text) => {
+    const temporary = `${file}.${process.pid}.tmp`
+    writeFileSync(temporary, text, { mode: 0o600 })
+    renameSync(temporary, file)
+  },
+}
+
 /**
  * Write what `guard.sh` prints when Kehikot does not answer into a session's folder, 0600, beside its
  * token — at its start and again whenever the work queue the host names changes. A folder without
@@ -619,10 +636,7 @@ export const UNGUARDED_FILE = join('kehikot', 'unguarded')
  */
 export function writeUnguarded(dir: string, line: string): boolean {
   try {
-    const file = join(dir, UNGUARDED_FILE)
-    const temporary = `${file}.${process.pid}.tmp`
-    writeFileSync(temporary, line, { mode: 0o600 })
-    renameSync(temporary, file)
+    writeWhenChanged(UNGUARDED_FILES, join(dir, UNGUARDED_FILE), line)
     return true
   } catch {
     return false

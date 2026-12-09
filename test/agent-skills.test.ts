@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -62,9 +62,15 @@ describe('install, update and removal, by the marker', () => {
     const one = holder()
     keep([skill('journey')], { root, holder: one, everywhere: null })
     const first = marker(root, 'journey')
-    const again = keep([skill('journey')], { root, holder: one, everywhere: null })
-    expect(again.said.filter((line) => line.startsWith('installed') || line.startsWith('updated'))).toEqual([])
+    const written = statSync(join(root, 'journey', MARKER))
+    for (let i = 0; i < 3; i += 1) {
+      const again = keep([skill('journey')], { root, holder: one, everywhere: null })
+      expect(again.said.filter((line) => line.startsWith('installed') || line.startsWith('updated'))).toEqual([])
+    }
     expect(marker(root, 'journey').at).toBe(first.at)
+    /* Not even its marker: the same holder again is the same bytes, and they are not written (an antivirus scans every file written). */
+    expect(statSync(join(root, 'journey', MARKER)).ino).toBe(written.ino)
+    expect(statSync(join(root, 'journey', MARKER)).mtimeMs).toBe(written.mtimeMs)
     const changed = keep([skill('journey', 'Do it better.')], { root, holder: one, everywhere: null })
     expect(changed.said.some((line) => line.startsWith('updated journey'))).toBe(true)
     expect(readFileSync(join(root, 'journey', 'SKILL.md'), 'utf8')).toContain('Do it better.')
