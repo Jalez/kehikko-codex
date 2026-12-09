@@ -5,7 +5,8 @@ import { join } from 'node:path'
 
 import { AGENT_TASKS, CONVERSATIONS_FINDER, HOST_CALLER, SERVICE_CALLER_HEADER, SERVICE_PASS_HEADER, agentTaskView, conversationsBringResult, conversationsFindResult, serviceDescriptor } from 'kehikot-module-protocol'
 
-import { BRING_PATH, FIND_PATH, START_PATH, answerHost, bringConversation, findConversations, names, placeFrom, placeTo, startConversation, type HostNeeds } from '../hostServices.ts'
+import { placeOfConversation } from 'kehikot-agent-kit/page/place'
+import { BRING_PATH, FIND_PATH, START_PATH, answerHost, bringConversation, findConversations, names, placeTo, startConversation, type HostNeeds } from '../hostServices.ts'
 import { CLOSED, Runs, TICKET, headless, opening, type Pty, type Run, type Viewer } from '../live.ts'
 import { MANIFEST } from '../manifest.ts'
 import { placeKey } from '../place.ts'
@@ -158,24 +159,24 @@ describe('bring', () => {
   test('a move made while Codex is asked is not overwritten', async () => {
     const dir = project()
     const racing: typeof PROGRAM.sessions = async () => {
-      assign(dir, placeFrom(OTHER), A)
+      assign(dir, placeOfConversation(OTHER), A)
       return [{ id: A, label: '', firstPrompt: '', lastPrompt: '', prs: [], next: [], lastActive: 1, cwd: dir }]
     }
     const said = await bringConversation({ project: dir, session: A, to: PLACE, from: null }, { program: { ...PROGRAM, sessions: racing }, runs: stubRuns() })
     expect(said).toMatchObject({ outcome: 'elsewhere', place: OTHER })
     const read = readPlaces(dir)
-    expect(read.ok && homeOf(read.value, A)).toBe(placeKey(placeFrom(OTHER)))
+    expect(read.ok && homeOf(read.value, A)).toBe(placeKey(placeOfConversation(OTHER)))
   })
 
   test('the handle `start` answered stands for the conversation it started, its run ended or not', async () => {
     const dir = project()
     const w = world()
-    await w.runs.startTask(dir, placeFrom(OTHER), 'do it', { ms: 2000, every: 5 }, OPENED, 'Do it')
+    await w.runs.startTask(dir, placeOfConversation(OTHER), 'do it', { ms: 2000, every: 5 }, OPENED, 'Do it')
     expect(w.runs.sessionOf(OPENED)).toBe(REAL)
     const said = await bringConversation({ project: dir, session: OPENED, to: PLACE, from: OTHER }, { program: PROGRAM, runs: w.runs })
     expect(said).toMatchObject({ outcome: 'brought', place: PLACE })
     const read = readPlaces(dir)
-    expect(read.ok && homeOf(read.value, REAL)).toBe(placeKey(placeFrom(PLACE)))
+    expect(read.ok && homeOf(read.value, REAL)).toBe(placeKey(placeOfConversation(PLACE)))
     learnSession('f6666666-6666-4666-8666-666666666666', A)
     expect(w.runs.sessionOf('f6666666-6666-4666-8666-666666666666')).toBe(A)
     expect(w.runs.sessionOf(B)).toBe(B)
@@ -292,7 +293,7 @@ describe('start', () => {
   test('its title is its label, kept over its first prompt, the brief', async () => {
     const dir = project()
     const w = world()
-    await w.runs.startTask(dir, placeFrom(PLACE), 'Adopt !4721', { ms: 2000, every: 5 }, undefined, 'Parser task')
+    await w.runs.startTask(dir, placeOfConversation(PLACE), 'Adopt !4721', { ms: 2000, every: 5 }, undefined, 'Parser task')
     const label = () => {
       const read = readPlaces(dir)
       return read.ok ? read.value.sessions[REAL]?.label : null

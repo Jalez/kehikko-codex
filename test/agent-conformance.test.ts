@@ -11,11 +11,12 @@ import { answer } from '../doors.ts'
 import { freshToken } from '../doorConfig.ts'
 import { here, type HereNeeds } from '../here.ts'
 import { Runs, deliveryOf, headless, theRuns } from '../live.ts'
-import { START_PATH, hostDoor, placeFrom } from '../hostServices.ts'
+import { placeOfConversation } from 'kehikot-agent-kit/page/place'
+import { START_PATH, hostDoor } from '../hostServices.ts'
 import { ID, MANIFEST } from '../manifest.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, type Active, type Program } from '../program.ts'
-import { assign, tokenFor } from '../record.ts'
+import { assign, tokenFor, type NamedPlace } from '../record.ts'
 
 /**
  * The shared agent-module conformance (protocol 2.96.0): messaging is the host's, and this module
@@ -80,13 +81,13 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 /** Where each conversation resumed here was, as the person's page knows it: asked again after its run is gone. */
-const whereWas = new Map<string, { projectPath: string; place: ReturnType<typeof placeFrom> }>()
+const whereWas = new Map<string, { projectPath: string; place: NamedPlace }>()
 
 /** Run the program again for a conversation this module started: its run ended first, as when the person closes and opens it. */
 async function resumed(conversation: string): Promise<{ ok: true } | { ok: false; why: string }> {
   const live = theRuns()
   const run = live.find(conversation)
-  if (run && !run.ended) whereWas.set(conversation, { projectPath: run.projectPath, place: run.at ?? run.place ?? placeFrom(null) })
+  if (run && !run.ended) whereWas.set(conversation, { projectPath: run.projectPath, place: run.at ?? run.place ?? placeOfConversation(null) })
   const was = whereWas.get(conversation)
   if (!was) return { ok: false, why: 'This module runs no such conversation.' }
   const { projectPath, place } = was

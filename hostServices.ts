@@ -22,7 +22,8 @@ import { acceptTask, readJsonBody, readJsonRequest, vouchHost, type BodySource, 
 import { freshToken } from './doorConfig.ts'
 import { ID } from './manifest.ts'
 import type { Refusal, Run } from './live.ts'
-import { placeKey, spaceOf, type Place } from './place.ts'
+import { conversationPlace, placeOfConversation } from 'kehikot-agent-kit/page/place'
+import { placeKey } from './place.ts'
 import type { Program, Running } from './program.ts'
 import { assign, disconnect, homeOf, placeAt, projectRoot, readPlaces, recordedIds, tokenFor, type NamedPlace, type Places } from './record.ts'
 
@@ -95,26 +96,22 @@ export interface HostNeeds {
 
 const json = (status: number, body: unknown): Reply => ({ status, body })
 
-/** The protocol's place as this module's: a kehikko by its key. Null is the project itself, with no epic. */
-export function placeFrom(place: ConversationPlace | null): NamedPlace {
-  if (!place) return { epic: null, parts: [], kehikko: null, space: [] }
-  return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko ? { key: place.kehikko } : null, space: spaceOf(place).map((id) => ({ id })) }
-}
+/*
+ * Both ways are the kit's (`placeOfConversation`, `conversationPlace`): the WHOLE space path at every depth. A
+ * protocol place of null asked for is the project itself, Root.
+ */
 
 /**
- * This module's place as the protocol says one, or null. A place is filed by its space (protocol 2.133.0); the
- * kehikko said is the one written beside it (`placeAt`). One last seen on a kehikko's row number (an older
- * host) has no key to say: its kehikko is said as none.
+ * The place a key of this module's record names, as the protocol says one, or null. A place is filed by its space
+ * (protocol 2.133.0); the kehikko said is the one written beside it (`placeAt`).
  */
 export function placeTo(key: string | null, places: Places | null = null): ConversationPlace | null {
-  /* The protocol's `space` has at least one id: the root space says none, as before. */
   const place = key ? placeAt(places, key) : null
-  if (!place) return null
-  return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko && 'key' in place.kehikko ? place.kehikko.key : null, ...(place.space.length ? { space: place.space.map((step) => step.id) } : {}) }
+  return place ? conversationPlace(place) : null
 }
 
 /** The key a protocol place is filed under here, or null for no place. */
-const keyOf = (place: ConversationPlace | null): string | null => (place ? placeKey(placeFrom(place) as Place) : null)
+const keyOf = (place: ConversationPlace | null): string | null => (place ? placeKey(placeOfConversation(place)) : null)
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -212,7 +209,7 @@ export async function bringConversation(asked: { project: string; session: strin
   if (to === now) return { outcome: 'brought', place: placeTo(now, fresh.value), resumed, why: '' }
 
   if (asked.to) {
-    const written = assign(root.value, placeFrom(asked.to), id)
+    const written = assign(root.value, placeOfConversation(asked.to), id)
     if (!written.ok) return { outcome: 'declined', place: placeTo(now, fresh.value), resumed: false, why: cut(written.error, LIMITS.REASON) }
     /* Its token, so the doors of a session this module gives them to know its place now (as `$kehikot-here`). */
     tokenFor(root.value, id, freshToken)
@@ -244,7 +241,7 @@ export async function startConversation(asked: { project: string; brief: string;
   return acceptTask(
     id,
     async () => {
-      const started = await needs.runs.startTask(root.value, placeFrom(asked.place), asked.brief, undefined, id, asked.title, asked.step, asked.prepare === true, where.folder)
+      const started = await needs.runs.startTask(root.value, placeOfConversation(asked.place), asked.brief, undefined, id, asked.title, asked.step, asked.prepare === true, where.folder)
       return 'code' in started ? { ok: false, why: cut(started.why, LIMITS.REASON) } : { ok: true, conversation: started.session }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`codex: ${line}`)) },
