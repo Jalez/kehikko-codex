@@ -98,7 +98,7 @@ describe('the rest of the kit’s rules, here', () => {
   })
 
   test('the model setting is declared in the kit’s order, Codex’s own after it, and passed as -c model=', () => {
-    expect(SETTINGS.map((one) => one.key).slice(0, 5)).toEqual(['resumeCutOff', 'model', 'effort', 'approvals', 'folders'])
+    expect(SETTINGS.map((one) => one.key).slice(0, 6)).toEqual(['resumeCutOff', 'model', 'effort', 'approvals', 'spaceRunMode', 'folders'])
     expect(sessionFlags({ ...DEFAULTS, model: 'gpt-5.5' })).toEqual(['-c', 'model="gpt-5.5"'])
     expect(sessionFlags(DEFAULTS)).toEqual([])
   })

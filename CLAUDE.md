@@ -14,7 +14,8 @@ Codex can and cannot do here.
   never `--dangerously-bypass-hook-trust`, never a flag that touches the sandbox or approvals
   beyond the person's own "When Codex asks before acting" and "Other folders sessions may work in"
   (one `--add-dir` per folder the person listed, each checked in `folders.ts`; an agent cannot
-  change the list).
+  change the list), and "Permission mode for runs that spaces start" (`SPACE_RUN_ARGS`, only for a
+  conversation Kehikot started for a space, never `--dangerously-bypass-approvals-and-sandbox`).
 - **Skills go in `~/.agents/skills`, by `agentSkills.ts` alone.** Codex has no per-run skills
   folder. Only a folder carrying this module's marker (`by: 'kehikot.codex'`) is written or
   removed; one the person made or changed never is. A session holds what it was given (`holders`)
