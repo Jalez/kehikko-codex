@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { NOTES_MESSAGES_MOST, agentMessageSchema, agentChangesSchema, hostChangesSchema, type HostChanges, type AgentMessage, LIMITS, everywhereSkillSchema, type EverywhereSkill, kehikkoSkillsSchema, type KehikkoSkill, placedGuardsSchema, type PlacedGuard, oneLine, type AbsentModule, type SessionModule, noticeBoardSchema, type NoticeBoard } from 'kehikot-module-protocol'
-import { askedHosts, loopbackOrigin, doorUrl, stableDoors, startingHost } from 'kehikot-module-protocol/serve'
+import { LAUNCH_SECRET_ENV, askedHosts, launchHeaders, launchSecret, loopbackOrigin, doorUrl, stableDoors, startingHost } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
 import { PLACE_TOKEN } from './record.ts'
@@ -162,7 +162,8 @@ export async function hostPlace(asked: DoorsAsked, options: { env?: Record<strin
     try {
       const response = await (options.fetch ?? fetch)(`${origin}/host/place`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        /* A program's write to the host: it carries the launch key (protocol 2.148.0), none from an older host. */
+        headers: { 'content-type': 'application/json', ...launchHeaders(launchSecret(options.env ?? process.env)) },
         body: JSON.stringify({ module: ID, token: asked.token, project: asked.projectPath, projectId: asked.projectId, kehikko: asked.kehikko, messages: asked.messages !== false, ...(asked.notices ? { notices: true } : {}) }),
         signal: control.signal,
       })
@@ -273,15 +274,25 @@ export function serverName(name: string): string {
  * credential (protocol 2.4.0, `PLACE_PARAM`): it names one conversation's record and grants
  * nothing a call could not do by naming the place. The Claude module keeps it in a 0600 file
  * because Claude Code can read one; Codex cannot.
+ *
+ * ## The launch key is NOT on the command line
+ *
+ * A host that keeps a launch secret (protocol 2.148.0) answers a door only with it, as the bearer
+ * token. Each door names the variable that holds it instead, `bearer_token_env_var =
+ * "KEHIKOT_LAUNCH_SECRET"` (Codex's config reference: "Environment variable sourcing the bearer token
+ * for an MCP HTTP server"): the session runs with this module's environment (`personEnv` keeps the
+ * variable), which is not listed like its arguments are. Without a secret (an older host) the doors
+ * are as they were.
  */
-export function doorArgs(doors: readonly SessionDoor[]): string[] {
+export function doorArgs(doors: readonly SessionDoor[], secret: string | null = launchSecret()): string[] {
   const seen = new Set<string>()
   const args: string[] = []
+  const bearer = secret ? `,bearer_token_env_var=${JSON.stringify(LAUNCH_SECRET_ENV)}` : ''
   for (const door of doors) {
     const name = serverName(door.name)
     if (seen.has(name)) continue
     seen.add(name)
-    args.push('-c', `mcp_servers.${name}={url=${JSON.stringify(door.url)}}`)
+    args.push('-c', `mcp_servers.${name}={url=${JSON.stringify(door.url)}${bearer}}`)
   }
   return args
 }
