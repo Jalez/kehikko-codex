@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 
 import { listing, runOf, type Listing } from '../doors.ts'
-import { CLOSED, ORPHANED, Runs, activityRows, keptProjects, deliveryOf, sameProject, TELL_ENV, TICKET, fenced, headless, opening, quoted, readPlace, sayable, tellLine, type Follower, type RunsOptions, type Notice, type Opening, type Pty, type Run, type Stated, type Viewer } from '../live.ts'
+import { CLOSED, TYPING_QUIET_MS, ORPHANED, Runs, activityRows, keptProjects, deliveryOf, sameProject, TELL_ENV, TICKET, fenced, headless, opening, quoted, readPlace, sayable, tellLine, type Follower, type RunsOptions, type Notice, type Opening, type Pty, type Run, type Stated, type Viewer } from '../live.ts'
 import { placeKey } from '../place.ts'
 import { HANDED_OFF, RESEARCH_LINE, SELF as CONTEXT_SELF, handedOff, unguardedHook as UNGUARDED, type GuardAnswer } from '../context.ts'
 import { WORK_QUEUE_FRESH_MS } from '../workQueue.ts'
@@ -1746,6 +1746,8 @@ describe('the activity list a page passes to the host', () => {
       expect(decisionRow()).toMatchObject({ state: 'attention', label: 'Merge now?', question: { text: 'Merge now?' }, session: B })
       expect(decisionRow()!.question).not.toHaveProperty('choices')
       expect(row()).toMatchObject({ state: 'done' })
+      /* A note typed just before: its Enter goes first (#751: the person's keys meanwhile would wait for it). */
+      await new Promise((done) => setTimeout(done, 400))
       /* The person types an answer and sends it: it goes. */
       w.later(60_000)
       w.runs.type(run, 'yes\r')
@@ -3675,6 +3677,39 @@ describe('a message is typed into its session (protocol 2.48.0)', () => {
     w.later(1_000)
     w.runs.type(run, 'half a th')
     expect(w.runs.deliver(A, TEXT)).toBe(false)
+  })
+
+  const MID = 'I think this looks good. Ar'
+
+  test('#751: the person’s keys that come while a message is typed wait for its Enter, and follow it whole', async () => {
+    const { w, run, tell } = await reporting()
+    tell('Stop')
+    w.later(1_000)
+    const before = w.ptys[0]!.typed.length
+    expect(w.runs.deliver(A, TEXT)).toBe(true)
+    /* They start typing in the 250 ms between the paste and its Enter. */
+    for (const key of MID) w.runs.type(run, key)
+    expect(w.ptys[0]!.typed.slice(before)).toEqual([PASTE])
+    await after(300)
+    expect(w.ptys[0]!.typed.slice(before)).toEqual([PASTE, '\r'])
+    await after(150)
+    /* After the message's Enter, in order and whole: their own line, which nothing of Kehikot's is in. */
+    expect(w.ptys[0]!.typed.slice(before)).toEqual([PASTE, '\r', ...MID])
+    expect(run.prompt.chars).toBe(MID.length)
+    expect(w.runs.deliver(A, TEXT)).toBe(false)
+  })
+
+  test('#751: a key a moment ago holds a message back, even with the line empty again', async () => {
+    const { w, run, tell } = await reporting()
+    tell('Stop')
+    w.later(1_000)
+    w.runs.type(run, 'A')
+    w.runs.type(run, '\x7f')
+    expect(run.prompt.chars).toBe(0)
+    expect(w.runs.deliverySessions().find((s) => s.key === A)!.state).toBe('typing')
+    expect(w.runs.deliver(A, TEXT)).toBe(false)
+    w.later(TYPING_QUIET_MS)
+    expect(w.runs.deliver(A, TEXT)).toBe(true)
   })
 
   test('the protocol’s delivery over this module’s sessions: the body typed, control characters stripped, several in one paste, once', async () => {

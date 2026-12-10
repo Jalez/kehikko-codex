@@ -323,6 +323,14 @@ export type Command = keyof typeof COMMANDS
 /** How long after a command's text its Enter is typed: Codex's command menu settles on what was typed first (measured on 2.1.310). */
 const ENTER_AFTER = 250
 /**
+ * How long after the person's last key, unless it sent their line, Kehikot still counts them as typing and
+ * types nothing at the prompt (Jalez/kehikko#751): a key on its way to the screen, or one that emptied the
+ * line for a moment, is not a free prompt.
+ */
+export const TYPING_QUIET_MS = 4_000
+/** How long after Kehikot's own submit key the person's keys held meanwhile are handed on: its line is taken first, alone. */
+const HELD_AFTER = 100
+/**
  * Codex's queue key: while a task runs, Tab submits what is typed as the next prompt, after the turn
  * (`queue_keys`, codex-rs/tui chat_composer.rs); Enter would steer it into the running turn.
  */
@@ -801,6 +809,12 @@ export interface Run {
   idleAt: number
   /** What is typed at its prompt and not sent, counted (`promptAfter` in input.ts). */
   prompt: Prompt
+  /**
+   * The person's keys that came while Kehikot was typing at its prompt (`typeAtPrompt`): held, and handed on
+   * after its submit key, so nothing the person types goes out inside Kehikot's line or splits it (#751).
+   * Absent or null: nothing is being typed.
+   */
+  holding?: string[] | null
 }
 
 /** A conversation's place, as this module's record says it: what `/api/kehikot/place` answers. */
@@ -2130,15 +2144,13 @@ export class Runs {
     if (why) return why
     const text = COMMANDS[which]
     const now = this.now()
-    run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
+    /* Pressed by the person themself, and sent: it does not hold Kehikot's typing back as their keys would (`typedLately`). */
+    run.prompt = { chars: 0, sentAt: now + ENTER_AFTER, sent: true }
     run.touched = true
     run.stirredAt = now
     run.attendedAt = now
     run.typedAt = now
-    run.pty.write(text)
-    setTimeout(() => {
-      if (!run.ended) run.pty.write('\r')
-    }, ENTER_AFTER).unref?.()
+    this.typeAtPrompt(run, text)
     this.log(`codex: ${text} typed into ${run.settled}, on a person's press in the page`)
     void this.meter(run)
     return true
@@ -2165,7 +2177,7 @@ export class Runs {
         key,
         token: run.token,
         own: run.token !== null && (run.joined === null || run.owned),
-        state: this.standing(run).state,
+        state: this.deliveryState(run),
         wake: settings.wakeOnMessages,
         act: settings.actOnMessages,
       })
@@ -2202,6 +2214,48 @@ export class Runs {
   }
 
   /** The run that holds a session now, by its id or the id it was opened as. */
+  /**
+   * Whether the person pressed a key in the last `TYPING_QUIET_MS` that did not send a line (#751): a message
+   * or a reminder waits for them to stop, even when the line is empty for a moment. Not Compact and Clear,
+   * which are the person's own press.
+   */
+  private typedLately(run: Run): boolean {
+    return !run.prompt.sent && run.typedAt > 0 && this.now() - run.typedAt < TYPING_QUIET_MS
+  }
+
+  /** Where a run stands for something Kehikot types into it: `standing`, and `typing` while the person typed a moment ago (`typedLately`). */
+  private deliveryState(run: Run): DeliveryState {
+    const state = this.standing(run).state
+    return (state === 'idle' || state === 'busy') && this.typedLately(run) ? 'typing' : state
+  }
+
+  /**
+   * Type Kehikot's own line at the prompt and submit it (#751): `text`, then `submit` `ENTER_AFTER` later. The
+   * person's keys that come meanwhile are held (`holding`), and handed on `HELD_AFTER` after the submit key, so
+   * they begin a line of their own and none of them is sent inside this one. The caller has checked that
+   * nothing is at the prompt.
+   */
+  private typeAtPrompt(run: Run, text: string, submit = '\r'): void {
+    run.holding = []
+    run.pty.write(text)
+    setTimeout(() => {
+      if (run.ended) {
+        run.holding = null
+        return
+      }
+      run.pty.write(submit)
+      setTimeout(() => this.release(run), HELD_AFTER).unref?.()
+    }, ENTER_AFTER).unref?.()
+  }
+
+  /** Hand on the person's keys held while Kehikot typed (`typeAtPrompt`), in order, as if they came now. */
+  private release(run: Run): void {
+    const held = run.holding ?? []
+    run.holding = null
+    if (run.ended) return
+    for (const data of held) this.type(run, data)
+  }
+
   private runOf(key: string): Run | null {
     for (const run of this.runs.values()) if (run.what === 'session' && !run.ended && (run.settled === key || run.id === key)) return run
     return null
@@ -2217,19 +2271,16 @@ export class Runs {
   deliver(key: string, text: string): boolean {
     const run = this.runOf(key)
     if (!run || run.rested) return false
-    const state = this.standing(run).state
+    const state = this.deliveryState(run)
     if (state !== 'idle' && state !== 'busy') return false
     if (!text.trim()) return false
     const now = this.now()
     run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
     run.stirredAt = now
     run.reminder.typed(now)
-    run.pty.write(pasted(text))
     /* Working: Tab, Codex's queue key, so it is sent after the turn. Enter would steer it into the turn. */
     const submit = state === 'busy' ? QUEUE_KEY : '\r'
-    setTimeout(() => {
-      if (!run.ended) run.pty.write(submit)
-    }, ENTER_AFTER).unref?.()
+    this.typeAtPrompt(run, pasted(text), submit)
     if (state === 'busy') this.checkQueued(run, now)
     /* A reply the person sent from the Inbox answers it; a module's or another session's note does not. */
     if (text.includes(PERSON_FRAME)) this.answered(run)
@@ -2250,7 +2301,7 @@ export class Runs {
     for (const run of this.runs.values()) {
       if (run.what !== 'session' || run.ended || run.rested) continue
       const settings = readSettings(run.projectPath)
-      const state = this.standing(run).state
+      const state = this.deliveryState(run)
       const own = run.token !== null && (run.joined === null || run.owned)
       const decided = run.reminder.decide(this.now(), { on: settings.remindTurnEnd, wake: settings.wakeOnMessages, own, state })
       if (!decided.remind) continue
@@ -2258,10 +2309,7 @@ export class Runs {
       run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
       run.stirredAt = now
       run.reminder.reminded(now)
-      run.pty.write(pasted(TURN_REMINDER))
-      setTimeout(() => {
-        if (!run.ended) run.pty.write('\r')
-      }, ENTER_AFTER).unref?.()
+      this.typeAtPrompt(run, pasted(TURN_REMINDER))
       this.log(`codex: ${run.settled ?? run.id} stopped without saying how its turn ended; reminded once — ${decided.why}`)
       reminded += 1
     }
@@ -2279,7 +2327,7 @@ export class Runs {
   private checkQueued(run: Run, at: number, tries = QUEUE_CHECKS): void {
     setTimeout(() => {
       if (run.ended || (run.workedAt ?? 0) > at) return
-      const state = this.standing(run).state
+      const state = this.deliveryState(run)
       if (state === 'idle') {
         run.prompt = { chars: 0, sentAt: this.now() }
         run.pty.write('\r')
@@ -3971,6 +4019,11 @@ export class Runs {
    */
   type(run: Run, data: string): void {
     if (run.ended) return
+    /* Kehikot is typing its own line at the prompt: the person's keys wait for its submit key (#751). */
+    if (run.holding && typedByPerson(data)) {
+      run.holding.push(data)
+      return
+    }
     if (typedByPerson(data)) {
       run.touched = true
       run.stirredAt = this.now()
