@@ -39,7 +39,10 @@ import { personEnv } from 'kehikot-module-protocol/serve'
  * behind a setting they can turn off (`RESUME_LINE` in live.ts), and the brief of a task Kehikot
  * starts (`startTask`), as the first prompt of the conversation started for it. And no flag that widens
  * what the program may do: nothing about the sandbox, approvals, the model or features. A session
- * opened here has exactly the permissions `codex` would have in any terminal in that folder.
+ * opened here has exactly the permissions `codex` would have in any terminal in that folder. The one
+ * exception is the person's: a conversation Kehikot starts for a space runs in the mode they chose for
+ * those ("Permission mode for runs that spaces start", `SPACE_RUN_ARGS`), still in the workspace-write
+ * sandbox, never `--dangerously-bypass-approvals-and-sandbox`; one the person opens never gets it.
  *
  * ## Every command line this module ever runs, and it is the whole list
  *
@@ -53,6 +56,11 @@ import { personEnv } from 'kehikot-module-protocol/serve'
  * `hooks.<Event>` are this module's hooks, `hooks.state` the trust of exactly those hooks, and
  * `mcp_servers.<name>` the Kehikot doors of the place. Measured on 0.164.0 with a scratch
  * `CODEX_HOME` and a stand-in for the model API.
+ *
+ * A start or resume of a conversation that only reads also carries `--sandbox read-only -c approval_policy="never"`
+ * (`READ_ONLY_ARGS`), last; one of a conversation Kehikot started for a space, the person's mode for those
+ * (`SPACE_RUN_ARGS`: `--approve-for-me`, or `--sandbox workspace-write -c approval_policy="never"`), unless they
+ * left it to their own config.
  *
  * `--add-dir <folder>` ("Additional directories that should be writable alongside the primary
  * workspace", 0.166.0's `--help`) is each of the project's "Other folders sessions may work in"
@@ -86,6 +94,8 @@ export interface Able {
   backgrounds?: boolean
   /** Whether this copy can be held to reading (`--sandbox read-only`): what a conversation that only reads is run with (`readOnly`, protocol 2.126.0). */
   reads?: boolean
+  /** The modes of "Permission mode for runs that spaces start" this copy can take, as its help says (`spaceRunModes`): what `permits` may pass. */
+  modes?: string[]
 }
 
 /** A session started or woken in the background, or why not. Codex never is: the type stays for the interface. */
@@ -167,6 +177,11 @@ export interface Program {
   resume(id: string, name?: string, line?: string): string[]
   /** Protocol 2.126.0: the flags that hold a run to reading, added to every start and resume of a conversation that only reads. */
   readOnly?(): string[]
+  /**
+   * The flags that run a conversation Kehikot started for a space in the permission mode the person chose for those
+   * (`spaceRunMode`): none for their own default, and none for a mode this copy cannot take (`Able.modes`).
+   */
+  permits?(mode: string, able: Able): string[]
   settled(projectPath: string, id: string, since: number): Promise<string | null>
   /** The top-level conversation a recorded id belongs to (the kit's sub-agent rule, `topOf`): a sub-agent's thread is resumed through its parent. */
   topOf(projectPath: string, id: string): Promise<Top | null>
@@ -377,6 +392,39 @@ const READS = /--sandbox\b/
 export const READ_ONLY_ARGS = ['--sandbox', 'read-only', '-c', 'approval_policy="never"'] as const
 
 /**
+ * "Permission mode for runs that spaces start" (settings.ts, `spaceRunMode`): the flags a conversation Kehikot starts
+ * for a space is run with, at every start and resume, so that it never waits on an approval question nobody sees.
+ * Never `--dangerously-bypass-approvals-and-sandbox` (`--yolo`), never `danger-full-access`. From 0.166.0's help:
+ *
+ *     --approve-for-me
+ *         Route approval requests through automatic review using the workspace-write sandbox
+ *     -s, --sandbox <SANDBOX_MODE>
+ *         [possible values: read-only, workspace-write, danger-full-access]
+ *
+ * `auto` is Codex's auto-review: the workspace-write sandbox, and a reviewer agent approves or refuses what would
+ * have asked the person. `never` is the workspace-write sandbox with approvals `never`: a command that needs more
+ * fails and the model is told.
+ */
+export const SPACE_RUN_ARGS: Readonly<Record<string, readonly string[]>> = {
+  auto: ['--approve-for-me'],
+  never: ['--sandbox', 'workspace-write', '-c', 'approval_policy="never"'],
+}
+
+/** The modes of `SPACE_RUN_ARGS` a copy's help shows it takes. */
+export function spaceRunModes(help: string): string[] {
+  const modes: string[] = []
+  if (/--approve-for-me\b/.test(help)) modes.push('auto')
+  if (READS.test(help) && /\bworkspace-write\b/.test(help)) modes.push('never')
+  return modes
+}
+
+/** The flags for `mode`: nothing for the person's own default, for a mode not offered, or one this copy does not take. */
+export function spaceRunFlags(mode: string, able: Pick<Able, 'modes'>): string[] {
+  if (!Object.hasOwn(SPACE_RUN_ARGS, mode) || !able.modes?.includes(mode)) return []
+  return [...SPACE_RUN_ARGS[mode]!]
+}
+
+/**
  * Hook trust as a per-run setting: Codex 0.164.0 runs a hook from a non-managed source only when
  * `hooks.state."<key>".trusted_hash` matches its hash, and reads that state from the session's own
  * `-c` layer as well as the person's `config.toml` (`hook_states_from_stack`). A copy whose help
@@ -415,13 +463,13 @@ async function supports(file: string): Promise<Able> {
   if (known) return known
   const help = await answered(file, ['--help'], environment())
   let said: Able
-  if (!help) said = { ok: true, missing: null, tells: false, lists: false, names: false, configures: false, plugins: false, backgrounds: false, reads: false }
+  if (!help) said = { ok: true, missing: null, tells: false, lists: false, names: false, configures: false, plugins: false, backgrounds: false, reads: false, modes: [] }
   else {
     const missing = NEEDS.find((one) => !one.test.test(help))?.said ?? null
     const configures = /--config\b/.test(help)
     const features = configures && TRUSTS.test(help) ? await answered(file, ['features', 'list'], environment()) : ''
     const tells = configures && HOOKS_ON.test(features)
-    said = { ok: missing === null, missing, tells, lists: true, names: false, configures, plugins: tells, backgrounds: false, reads: READS.test(help) }
+    said = { ok: missing === null, missing, tells, lists: true, names: false, configures, plugins: tells, backgrounds: false, reads: READS.test(help), modes: spaceRunModes(help) }
   }
   able.set(stamp, said)
   return said
@@ -1080,6 +1128,7 @@ export const PROGRAM: Program = {
   find,
   supports,
   readOnly: () => [...READ_ONLY_ARGS],
+  permits: spaceRunFlags,
   newId: () => randomUUID(),
   isId: (id) => SESSION_ID.test(id),
   fresh,

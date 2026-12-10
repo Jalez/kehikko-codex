@@ -15,8 +15,15 @@ import { foldersIssue, foldersOf } from './folders.ts'
  * What is NOT a setting here, on purpose: the sandbox. A session opened here has the sandbox the
  * same `codex` would have in a terminal in that folder (the person's `config.toml`), and nothing
  * on this page or this door can widen it. The approval choice can only make Codex ask, or stop it
- * asking — never let a command out of the sandbox without asking (`--approve-for-me` and
- * `--dangerously-bypass-approvals-and-sandbox` are never passed).
+ * asking — never let a command out of the sandbox without asking (`--dangerously-bypass-approvals-and-sandbox`
+ * is never passed, and `--approve-for-me` only as below).
+ *
+ * "Permission mode for runs that spaces start" (`spaceRunMode`) is for conversations Kehikot starts for a space
+ * (`agent.tasks`'s `start`: start_in_space, a plan's step), never for one the person opens. Nobody watches those, so an
+ * approval question stops one until it gives up. `auto` (the default) is Codex's auto-review, `--approve-for-me`: the
+ * workspace-write sandbox, and a reviewer agent answers what would have asked the person. `never` is the
+ * workspace-write sandbox with approvals `never`: what needs more fails and Codex is told. `yours` is no flag, the
+ * person's own config. A run that only reads stays read-only over all of them (`READ_ONLY_ARGS`, last on the line).
  *
  * The one exception, and it is the person's: "Other folders sessions may work in" (`folders`,
  * folders.ts). Each folder becomes one more `--add-dir`, which Codex makes writable beside the
@@ -33,6 +40,9 @@ export const SETTINGS_FILE = `${KEHIKOT_DIR}/codex/settings.json`
 
 /** The reasoning efforts Codex 0.164.0 takes (`model_reasoning_effort`), and none: the model's own default. */
 const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const
+
+/** "Permission mode for runs that spaces start" left to the person's own Codex config: no flag, the behaviour before it. */
+export const SPACE_RUN_YOURS = 'yours'
 
 export const SETTINGS: SettingField[] = agentSettingFields(
   {
@@ -64,6 +74,20 @@ export const SETTINGS: SettingField[] = agentSettingFields(
       default: 'default',
       personOnly: true,
     },
+    {
+      key: 'spaceRunMode',
+      label: 'Permission mode for runs that spaces start',
+      description:
+        'For conversations Kehikot starts for a space, never for ones you open. Nobody is watching those, so a question asking for your approval stops one until it gives up. A run that only reads stays read-only whatever this says. Applies when a run starts or resumes.',
+      type: 'choice',
+      choices: [
+        { value: SPACE_RUN_YOURS, label: 'Your default: asks as your Codex config says, so it usually stalls' },
+        { value: 'auto', label: 'Auto-review: sandboxed; a reviewer answers what would ask you' },
+        { value: 'never', label: 'Never ask: sandboxed; what needs more fails and Codex is told' },
+      ],
+      default: 'auto',
+      personOnly: true,
+    },
   ]),
 )
 
@@ -71,9 +95,11 @@ export const SETTINGS: SettingField[] = agentSettingFields(
 export interface Settings extends AgentSettings {
   effort: string
   approvals: string
+  /** The permission mode a conversation Kehikot starts for a space runs in (`SPACE_RUN_YOURS` for the person's own). */
+  spaceRunMode: string
 }
 
-export const DEFAULTS: Settings = { resumeCutOff: AGENT_DEFAULTS.resumeCutOff, model: AGENT_DEFAULTS.model, effort: 'default', approvals: 'default', wakeOnMessages: AGENT_DEFAULTS.wakeOnMessages, actOnMessages: AGENT_DEFAULTS.actOnMessages, remindTurnEnd: AGENT_DEFAULTS.remindTurnEnd, folders: [] }
+export const DEFAULTS: Settings = { resumeCutOff: AGENT_DEFAULTS.resumeCutOff, model: AGENT_DEFAULTS.model, effort: 'default', approvals: 'default', spaceRunMode: 'auto',wakeOnMessages: AGENT_DEFAULTS.wakeOnMessages, actOnMessages: AGENT_DEFAULTS.actOnMessages, remindTurnEnd: AGENT_DEFAULTS.remindTurnEnd, folders: [] }
 
 /** Why `value` cannot be setting `key`, or null: the kit's one check, the folders by `foldersIssue`. */
 export function settingIssue(key: string, value: unknown): string | null {

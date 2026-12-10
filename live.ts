@@ -29,14 +29,14 @@ import { isKehikkoKey, kehikkoOf, placeKey, sortedParts, spaceOf, type Kehikko }
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, lastPromptSaid, midTurn, type CutOff } from './cutoff.ts'
 import { StatusReader } from './status.ts'
-import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State, type Top } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt,readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State, type Top } from './program.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt,readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { CONTEXT_EVENTS, GUARD_MATCHER, GUARD_TIMEOUT, contextScriptIn, guardScriptIn, filesFor, removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { WorkQueueLookup, askedProviders, keptAt, type FindProviders } from './workQueue.ts'
-import { sessionFlags } from './settings.ts'
+import { SPACE_RUN_YOURS, sessionFlags } from './settings.ts'
 import { extraFolders, folderFlags, refusedLine, sameFolders } from './folders.ts'
 import { configDirOf, doorArgs, freshToken, hostDoors, onStartingHost, withOwnDoor, hostPlace, type DoorsAsked, type HostPlace, type SessionDoor } from './doorConfig.ts'
 import { AGENT_ID, AGENT_TYPE, FOUND_MOST, isResearch, subagentTask, type Found, type Told } from './research.ts'
@@ -480,6 +480,11 @@ export type Opening =
       /** Protocol 2.126.0: a new conversation that only reads (a task's `prepare`). One recorded so is held to reading whatever this says (`readsOnly`). */
       prepare?: true
       /**
+       * A new conversation Kehikot starts for a space (`startTask`): run in the person's mode for those (`spaceRunMode`,
+       * `Program.permits`). One recorded so (`startedForSpace`) is run in it at every resume too. Never from a page.
+       */
+      task?: true
+      /**
        * Protocol 2.117.0: the folder a new conversation runs in (a task's `folder`, the space's worktree), checked by
        * `startFolder`. Never from a page. A conversation recorded with one is resumed there whatever this says.
        */
@@ -679,6 +684,8 @@ export interface Run {
   step?: TaskStep
   /** It only reads (protocol 2.126.0): every start and resume is held to it, and the record keeps it once the conversation is recorded. */
   prepare?: true
+  /** Kehikot started it for a space (`startTask`): the record keeps it once the conversation is recorded (`task`). */
+  task?: true
   /**
    * The decision its agent asked the person for (`needs-decision`) and they have not answered: an
    * Inbox item of its own, kept through the turns that follow — a module's report or another session's
@@ -1374,6 +1381,20 @@ export class Runs {
   private readonly recorder: TurnRecorder | null
   /** The runs started for a task (`startTask`), by their id and, once known, their conversation's: what `stop` may stop. */
   private readonly taskIds = new Set<string>()
+
+  /**
+   * The flags a conversation started for a space is run with: the person's "Permission mode for runs that spaces start"
+   * (`spaceRunMode`), when this copy takes that mode. One it does not take is said in the log, and the run starts in the
+   * person's own config rather than not running.
+   */
+  private spaceRunFlags(projectPath: string, able: Able): string[] {
+    const mode = readSettings(projectPath).spaceRunMode
+    if (mode === SPACE_RUN_YOURS || !this.program.permits) return []
+    const flags = this.program.permits(mode, able)
+    if (!flags.length) this.log(`codex: this ${this.program.name} does not take the permission mode "${mode}", so a run for a space starts as your own Codex config says`)
+    return flags
+  }
+
   /** The guards the host last handed for each session token (protocol 2.61.0), for its shell hook. In memory: a restart asks again. */
   private readonly guardsKept = new Map<string, { at: number; guards: PlacedGuard[] }>()
   /** When a session asks for news between its tool calls (#558): after the host knocked for its project, or a minute on. */
@@ -2432,7 +2453,7 @@ export class Runs {
     const id = given ?? this.program.newId()
     /* One that only reads is told so first (protocol 2.126.0); its program's sandbox is what holds it. */
     const said = prepare ? `${PREPARE_SAYS.brief}\n\n${brief}` : brief
-    const run = await this.start(root.value, id, { what: 'session', projectPath: root.value, place, session: null, unwatched: true, cols: TASK_COLS, rows: TASK_ROWS, brief: said, ...(prepare ? { prepare: true as const } : {}), ...(folder ? { folder } : {}) })
+    const run = await this.start(root.value, id, { what: 'session', projectPath: root.value, place, session: null, unwatched: true, cols: TASK_COLS, rows: TASK_ROWS, brief: said, ...(prepare ? { prepare: true as const } : {}), task: true, ...(folder ? { folder } : {}) })
     if ('code' in run) return run
     run.title = title
     if (step) run.step = step
@@ -3018,6 +3039,10 @@ export class Runs {
     /* Protocol 2.126.0: a conversation that only reads is held to it on every start and resume, or not run at all. */
     const prepare = asked.prepare === true || readsOnly(projectPath, settled)
     if (prepare && (!able.reads || !this.program.readOnly)) return { code: CLOSED.failed, why: `This ${this.program.name} cannot be held to reading (it has no --sandbox), so the conversation that only reads was not run. Update ${this.program.name}.` }
+    /* A conversation Kehikot started for a space runs in the person's mode for those, at every start and resume; never
+       one the person opened, and never one that only reads (`readOnly` wins). */
+    const task = asked.task === true || startedForSpace(projectPath, settled)
+    const permits = task && !prepare && able.configures ? this.spaceRunFlags(projectPath, able) : []
     /* Asked to report only when this copy runs per-run hooks and there is somewhere to report to.
        Otherwise the session has no state, and everything else is as it was. */
     const port = this.port()
@@ -3098,7 +3123,10 @@ export class Runs {
          module's that is not on this one — switched off for this one process (agentSkills.ts). */
       ...(able.configures && kit ? disabledArgs(kit.disabled) : []),
       /* The project's own choices of model, effort and approvals (settings.ts); nothing about the sandbox. */
-      ...(able.configures ? sessionFlags(settings) : []),
+      /* A run for a space given its mode leaves the project's approvals out: the mode says when it asks. */
+      ...(able.configures ? sessionFlags(permits.length ? { ...settings, approvals: 'default' } : settings) : []),
+      /* The person's mode for runs that spaces start (`spaceRunMode`); never with the read-only flags below. */
+      ...permits,
       /* Protocol 2.126.0: held to reading, after the project's own approvals so that they cannot widen it. */
       ...(prepare && this.program.readOnly ? this.program.readOnly() : []),
       ...folderFlags(folders),
@@ -3144,6 +3172,7 @@ export class Runs {
       asked: 0,
       ...(!settled && asked.brief ? { briefed: true as const } : {}),
       ...(prepare ? { prepare: true as const } : {}),
+      ...(task ? { task: true as const } : {}),
       touched: false,
       stirredAt: this.now(),
       printedAt: this.now(),
@@ -3293,7 +3322,7 @@ export class Runs {
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       if (this.taskIds.has(run.id)) this.taskIds.add(run.settled)
-      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), folder: run.folder ?? null })
+      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(run.task ? { task: true } : {}), folder: run.folder ?? null })
       if (!written.ok) this.log(`codex: ${written.error}`)
       run.place = null
       if (run.state) this.markWorking(run.projectPath, run.settled, run.state, !run.joined)
