@@ -156,6 +156,20 @@ describe('bring', () => {
     expect(read.ok && Object.values(read.value.places).some((entry) => entry.sessions.includes(A))).toBe(false)
   })
 
+  test('re-files a conversation from one place to another: the old place lets it go (#817)', async () => {
+    const dir = project()
+    record(A, dir, ['build the model'], 1_000_000)
+    const old = { epic: 'docs', parts: [], kehikko: { key: 'a1b2c3d4' } }
+    assign(dir, old, A)
+    const said = await bringConversation({ project: dir, session: A, to: PLACE, from: OTHER }, needs())
+    expect(said.outcome).toBe('brought')
+    const read = readPlaces(dir)
+    if (!read.ok) throw new Error(read.error)
+    expect(read.value.places[placeKey(old)]?.sessions).toEqual([])
+    expect(read.value.places[placeKey(old)]?.own).toBeUndefined()
+    expect(homeOf(read.value, A)).toBe(placeKey({ epic: 'parser', parts: ['lexer'], kehikko: { key: 'a1b2c3d4' } }))
+  })
+
   test('a move made while Codex is asked is not overwritten', async () => {
     const dir = project()
     const racing: typeof PROGRAM.sessions = async () => {

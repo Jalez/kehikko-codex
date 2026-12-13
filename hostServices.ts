@@ -209,7 +209,8 @@ export async function bringConversation(asked: { project: string; session: strin
   if (to === now) return { outcome: 'brought', place: placeTo(now, fresh.value), resumed, why: '' }
 
   if (asked.to) {
-    const written = assign(root.value, placeOfConversation(asked.to), id)
+    /* The place it leaves lets it go (#817): its Inbox line and its container follow it. */
+    const written = assign(root.value, placeOfConversation(asked.to), id, { leaving: now })
     if (!written.ok) return { outcome: 'declined', place: placeTo(now, fresh.value), resumed: false, why: cut(written.error, LIMITS.REASON) }
     /* Its token, so the doors of a session this module gives them to know its place now (as `$kehikot-here`). */
     tokenFor(root.value, id, freshToken)
