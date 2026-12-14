@@ -60,6 +60,7 @@ function stubRuns(more: Partial<HostNeeds['runs']> = {}): HostNeeds['runs'] & { 
     sessions: () => [],
     running: async () => ({ known: true, active: [] }),
     find: () => null,
+    holding: () => false,
     sessionOf: (asked) => asked,
     told: (projectPath, assigned) => void heard.push({ projectPath, assigned }),
     startTask: async () => ({ code: CLOSED.refused, why: 'not in this test' }),
@@ -196,6 +197,18 @@ describe('bring', () => {
     expect(w.runs.sessionOf(B)).toBe(B)
   })
 
+  test('a running conversation brought elsewhere takes its new place at once: its token says the new place', async () => {
+    const dir = project()
+    const w = world(true)
+    await w.runs.startTask(dir, placeOfConversation(OTHER), 'do it', { ms: 2000, every: 5 }, OPENED, 'Do it')
+    const run = w.runs.find(REAL)!
+    expect(run.token).toBeTruthy()
+    expect(placeKey(w.runs.startedOf(run.token!)!.place)).toBe(placeKey(placeOfConversation(OTHER)))
+    const said = await bringConversation({ project: dir, session: REAL, to: PLACE, from: OTHER }, { program: PROGRAM, runs: w.runs })
+    expect(said).toMatchObject({ outcome: 'brought', place: PLACE, resumed: true })
+    expect(placeKey(w.runs.startedOf(run.token!)!.place)).toBe(placeKey(placeOfConversation(PLACE)))
+  })
+
   test('says resumed when this module holds the conversation’s terminal', async () => {
     const dir = project()
     record(A, dir, ['fix the parser'], 1_000_000)
@@ -245,13 +258,14 @@ class Watcher implements Viewer {
   }
 }
 
-function world() {
+/** `token`: Codex takes `-c`, so the run is given a place token (and its doors, none here, and a scratch config folder). */
+function world(token = false) {
   const ptys: FakePty[] = []
   const held = new Map<string, Recorded[]>()
   const program: Program = {
     ...PROGRAM,
     find: () => ({ file: '/fake/bin/codex', looked: [], usual: [] }),
-    supports: async () => ({ ok: true, missing: null, tells: false, lists: true, names: false, configures: false, plugins: false }),
+    supports: async () => ({ ok: true, missing: null, tells: false, lists: true, names: false, configures: token, plugins: false }),
     active: async () => ({ known: true, active: [] }),
     newId: () => OPENED,
     /* Codex names the conversation once its first prompt is in: here, as soon as it was spawned with one. */
@@ -262,6 +276,7 @@ function world() {
   }
   const runs = new Runs({
     program,
+    ...(token ? { doors: async () => [], configBase: project() } : {}),
     grace: 60_000,
     quiet: 30 * 60_000,
     heldWait: 0,
