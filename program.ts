@@ -50,7 +50,7 @@ import { personEnv } from 'kehikot-module-protocol/serve'
  *     codex features list                              once per binary: whether its hooks are on
  *     codex [<brief>] [-c <hook>…] [-c <door>…] [--add-dir <folder>…]        a new session
  *     codex resume <uuid> [<line>] [-c <hook>…] [-c <door>…] [--add-dir <folder>…]   a session nothing else holds
- *     lsof -F pn <lock files>                          which process holds which conversation: reads
+ *     lsof -a -c /codex/i -F pn <lock files>           which Codex process holds which conversation: reads
  *
  * `-c` is Codex's own per-run override of its configuration (`config.toml` is never written):
  * `hooks.<Event>` are this module's hooks, `hooks.state` the trust of exactly those hooks, and
@@ -1054,6 +1054,17 @@ export function readLsof(text: string): Map<string, number> {
   return out
 }
 
+/**
+ * The processes `lsof` looks in: those whose name says Codex (`codex`, `Codex`, `codex-aarch64-apple-darwin`, …),
+ * any case, and the names `KEHIKOT_CODEX_HOLDERS` adds (comma-separated; the tests add `bun`, which runs the
+ * stand-in). Measured on this Mac: lsof given only the lock files reads every process's open files, 210 ms a
+ * call; held to these, 20 ms, with the same answer. A name is at most 15 characters, all lsof compares.
+ */
+export function holders(env: NodeJS.ProcessEnv = process.env): string[] {
+  const more = (env.KEHIKOT_CODEX_HOLDERS ?? '').split(',').map((one) => one.trim()).filter((one) => /^[\w.-]{1,15}$/.test(one))
+  return ['/codex/i', ...new Set(more)]
+}
+
 /** The lsof this machine has, by its full path, so that nothing a project puts on PATH is run in its place. */
 const LSOF = ['/usr/sbin/lsof', '/usr/bin/lsof']
 
@@ -1074,7 +1085,7 @@ async function active(_file: string, env: NodeJS.ProcessEnv = process.env): Prom
   const lsof = LSOF.find(runnable)
   if (!lsof) return { known: false, why: 'failed' }
   const text = await new Promise<string | null>((done) => {
-    execFile(lsof, ['-w', '-F', 'pn', '--', ...names.slice(0, 256).map((one) => join(dir, one))], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    execFile(lsof, ['-a', ...holders(env).flatMap((one) => ['-c', one]), '-w', '-F', 'pn', '--', ...names.slice(0, 256).map((one) => join(dir, one))], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       /* lsof exits 1 when some of the files are open by nobody: what it printed is still the answer. */
       if (!error) return done(String(stdout ?? ''))
       return done((error as { code?: unknown }).code === 1 ? String(stdout ?? '') : null)
