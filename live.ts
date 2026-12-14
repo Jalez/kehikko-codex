@@ -2209,6 +2209,8 @@ export class Runs {
 
   /** The titles of the tasks started here, by conversation (`entitle`). */
   private readonly titles = new Map<string, string>()
+  /** Conversations that only read, by Codex's id, from the moment it is known: a resume before the record holds the mark (written after Codex is asked for the label) is held to reading all the same. */
+  private readonly readOnlyIds = new Set<string>()
 
   /** A conversation's label: its program's, except that a task's title stands before its first prompt, the brief. */
   titled(session: string, known: { label: string; firstPrompt?: string } | undefined): string {
@@ -2832,7 +2834,7 @@ export class Runs {
 
     const able = await this.program.supports(found.file)
     /* Protocol 2.126.0: a conversation that only reads is held to it on every start and resume, or not run at all. */
-    const prepare = asked.prepare === true || readsOnly(projectPath, settled)
+    const prepare = asked.prepare === true || readsOnly(projectPath, settled) || (!!settled && this.readOnlyIds.has(settled))
     if (prepare && (!able.reads || !this.program.readOnly)) return { code: CLOSED.failed, why: `This ${this.program.name} cannot be held to reading (it has no --sandbox), so the conversation that only reads was not run. Update ${this.program.name}.` }
     /* A conversation Kehikot started for a space runs in the person's mode for those, at every start and resume; never
        one the person opened, and never one that only reads (`readOnly` wins). */
@@ -3107,6 +3109,7 @@ export class Runs {
     if (!run.settled) {
       run.settled = await this.program.settled(run.projectPath, run.id, run.startedAt)
       if (!run.settled) return
+      if (run.prepare) this.readOnlyIds.add(run.settled)
       for (const viewer of run.viewers) viewer.say({ exists: true, session: run.settled })
     }
     run.asked += 1
