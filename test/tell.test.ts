@@ -83,6 +83,16 @@ describe('the report a session’s program makes', () => {
     expect(heard[0]!.headers.host).toBe(`127.0.0.1:${port}`)
   })
 
+  test('carries Kehikot’s launch key as the bearer token when the session has one, and nothing for a misspelt one (protocol 2.148.0)', async () => {
+    const key = 'K'.repeat(43)
+    heard.length = 0
+    await ran('/bin/sh', [TELL, 'Stop'], env({ KEHIKOT_LAUNCH_SECRET: key }), HANDED)
+    await ran('/bin/sh', [TELL, 'Stop'], env({ KEHIKOT_LAUNCH_SECRET: 'not"a key' }), HANDED)
+    await ran('/bin/sh', [TELL, 'Stop'], env(), HANDED)
+    expect(heard.map((one) => one.headers.authorization)).toEqual([`Bearer ${key}`, undefined, undefined])
+    expect(heard.every((one) => one.ticket === SECRET)).toBe(true)
+  })
+
   test('on PermissionRequest it hands the input over, as JSON: what the person is asked to allow (the server keeps a few words)', async () => {
     heard.length = 0
     const asked = { session_id: THREAD, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'git push origin main' } }
