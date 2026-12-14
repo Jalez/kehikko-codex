@@ -82,6 +82,8 @@ export interface HostNeeds {
     running(): Promise<Running>
     find(id: string): Run | null
     told(projectPath: string, assigned?: { key: string; session: string }): void
+    /** Whether a run here holds this conversation; then it takes `place` at once (`Runs.holding`). */
+    holding(session: string, place: NamedPlace | null): boolean
     /** The conversation an id stands for, when it is a handle `start` answered. */
     sessionOf(asked: string): string
     startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string, step?: TaskStep, prepare?: boolean, folder?: string | null): Promise<{ session: string } | Refusal>
@@ -214,6 +216,8 @@ export async function bringConversation(asked: { project: string; session: strin
     if (!written.ok) return { outcome: 'declined', place: placeTo(now, fresh.value), resumed: false, why: cut(written.error, LIMITS.REASON) }
     /* Its token, so the doors of a session this module gives them to know its place now (as `$kehikot-here`). */
     tokenFor(root.value, id, freshToken)
+    /* A running conversation follows at once: its hooks and guards take the new place from its next prompt. */
+    needs.runs.holding(id, placeOfConversation(asked.to))
     needs.runs.told(root.value, { key: to!, session: id })
   } else {
     const written = disconnect(root.value, id)

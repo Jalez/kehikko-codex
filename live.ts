@@ -2212,9 +2212,9 @@ export class Runs {
   /** Conversations that only read, by Codex's id, from the moment it is known: a resume before the record holds the mark (written after Codex is asked for the label) is held to reading all the same. */
   private readonly readOnlyIds = new Set<string>()
 
-  /** A conversation's label: its program's, except that a task's title stands before its first prompt, the brief. */
-  titled(session: string, known: { label: string; firstPrompt?: string } | undefined): string {
-    const given = this.titles.get(session)
+  /** A conversation's label: its program's, except that a task's title (held here, or kept in its record) stands before its first prompt, the brief. */
+  titled(session: string, known: { label: string; firstPrompt?: string } | undefined, kept?: { title?: string }): string {
+    const given = this.titles.get(session) ?? kept?.title
     return given && (!known?.label || known.label === known.firstPrompt) ? given : (known?.label ?? '')
   }
 
@@ -2390,6 +2390,22 @@ export class Runs {
        that would open a second view of the same session. */
     const followed = assigned && [...this.runs.values()].some((run) => run.what === 'session' && !run.ended && run.settled === assigned.session)
     for (const follower of this.followers) if (!follower.project || follower.project === projectPath) follower.sessions?.(projectPath, followed ? undefined : assigned)
+  }
+
+  /**
+   * A conversation a host just filed under another place (`bring`, hostServices.ts): when a run here
+   * holds its terminal, the run takes that place at once — what its hooks are told and what its guards
+   * are, from the next prompt on (`startedOf`). Nothing is restarted. False when no run here holds it.
+   */
+  holding(session: string, place: NamedPlace | null): boolean {
+    const run = this.find(session)
+    if (!run || run.ended) return false
+    if (place) {
+      run.at = place
+      if (run.token) this.issue(run.token, { projectPath: run.projectPath, projectId: run.projectId, place })
+      this.changed()
+    }
+    return true
   }
 
   /** The projects this server has been told of (by a page, an open or a report), resolved. */
@@ -3116,11 +3132,12 @@ export class Runs {
     if (run.title) this.entitle(run.settled, run.title)
     delete run.title
     const known = (await this.program.sessions(run.projectPath, [run.settled])).find((one) => one.id === run.settled)
-    const label = this.titled(run.settled, known)
+    const record = readPlaces(run.projectPath)
+    const label = this.titled(run.settled, known, record.ok && Object.hasOwn(record.value.sessions, run.settled) ? record.value.sessions[run.settled] : undefined)
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       if (this.taskIds.has(run.id)) this.taskIds.add(run.settled)
-      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(run.task ? { task: true } : {}), folder: run.folder ?? null })
+      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(run.task ? { task: true } : {}), title: this.titles.get(run.settled), folder: run.folder ?? null })
       if (!written.ok) this.log(`codex: ${written.error}`)
       run.place = null
       if (run.state) this.markWorking(run.projectPath, run.settled, run.state, !run.joined)
