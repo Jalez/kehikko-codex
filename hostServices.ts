@@ -82,9 +82,11 @@ export interface HostNeeds {
     running(): Promise<Running>
     find(id: string): Run | null
     told(projectPath: string, assigned?: { key: string; session: string }): void
+    /** Whether a run here holds this conversation; then it takes `place` at once (`Runs.holding`). */
+    holding(session: string, place: NamedPlace | null): boolean
     /** The conversation an id stands for, when it is a handle `start` answered. */
     sessionOf(asked: string): string
-    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string, step?: TaskStep, prepare?: boolean, folder?: string | null): Promise<{ session: string } | Refusal>
+    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string, step?: TaskStep, prepare?: boolean, folder?: string | null, placeless?: boolean): Promise<{ session: string } | Refusal>
     /** Stop a task started here (`Runs.stopTask`): by the id `start` answered, or the conversation's. */
     stopTask(session: string): AgentTaskStopResult
   }
@@ -209,10 +211,13 @@ export async function bringConversation(asked: { project: string; session: strin
   if (to === now) return { outcome: 'brought', place: placeTo(now, fresh.value), resumed, why: '' }
 
   if (asked.to) {
-    const written = assign(root.value, placeOfConversation(asked.to), id)
+    /* The place it leaves lets it go (#817): its Inbox line and its container follow it. */
+    const written = assign(root.value, placeOfConversation(asked.to), id, { leaving: now })
     if (!written.ok) return { outcome: 'declined', place: placeTo(now, fresh.value), resumed: false, why: cut(written.error, LIMITS.REASON) }
     /* Its token, so the doors of a session this module gives them to know its place now (as `$kehikot-here`). */
     tokenFor(root.value, id, freshToken)
+    /* A running conversation follows at once: its hooks and guards take the new place from its next prompt. */
+    needs.runs.holding(id, placeOfConversation(asked.to))
     needs.runs.told(root.value, { key: to!, session: id })
   } else {
     const written = disconnect(root.value, id)
@@ -241,7 +246,7 @@ export async function startConversation(asked: { project: string; brief: string;
   return acceptTask(
     id,
     async () => {
-      const started = await needs.runs.startTask(root.value, placeOfConversation(asked.place), asked.brief, undefined, id, asked.title, asked.step, asked.prepare === true, where.folder)
+      const started = await needs.runs.startTask(root.value, placeOfConversation(asked.place), asked.brief, undefined, id, asked.title, asked.step, asked.prepare === true, where.folder, !asked.place)
       return 'code' in started ? { ok: false, why: cut(started.why, LIMITS.REASON) } : { ok: true, conversation: started.session }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`codex: ${line}`)) },
