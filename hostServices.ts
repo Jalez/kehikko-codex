@@ -86,7 +86,7 @@ export interface HostNeeds {
     holding(session: string, place: NamedPlace | null): boolean
     /** The conversation an id stands for, when it is a handle `start` answered. */
     sessionOf(asked: string): string
-    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string, step?: TaskStep, prepare?: boolean, folder?: string | null): Promise<{ session: string } | Refusal>
+    startTask(projectPath: string, place: NamedPlace, brief: string, wait?: { ms: number; every: number }, id?: string, title?: string, step?: TaskStep, prepare?: boolean, folder?: string | null, placeless?: boolean): Promise<{ session: string } | Refusal>
     /** Stop a task started here (`Runs.stopTask`): by the id `start` answered, or the conversation's. */
     stopTask(session: string): AgentTaskStopResult
   }
@@ -246,7 +246,7 @@ export async function startConversation(asked: { project: string; brief: string;
   return acceptTask(
     id,
     async () => {
-      const started = await needs.runs.startTask(root.value, placeOfConversation(asked.place), asked.brief, undefined, id, asked.title, asked.step, asked.prepare === true, where.folder)
+      const started = await needs.runs.startTask(root.value, placeOfConversation(asked.place), asked.brief, undefined, id, asked.title, asked.step, asked.prepare === true, where.folder, !asked.place)
       return 'code' in started ? { ok: false, why: cut(started.why, LIMITS.REASON) } : { ok: true, conversation: started.session }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`codex: ${line}`)) },
