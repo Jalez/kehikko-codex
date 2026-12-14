@@ -16,7 +16,7 @@ import type { Program } from './program.ts'
 import { BOOT, restartedSince } from './restarted.ts'
 import { restartNote, unguardedSaid } from './workQueue.ts'
 import { kitHolds, kitSkills, skillsText } from './skills.ts'
-import { PLACE_TOKEN, born, byToken, homeOf, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
+import { PLACE_TOKEN, born, byToken, homeOf, isPlaceless, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
 
 /**
  * What a session this module started is told of where it is, without anybody typing anything:
@@ -65,6 +65,8 @@ export interface Started {
   projectPath: string
   projectId: string | null
   place: NamedPlace
+  /** A task the host started with no place (Jalez/kehikko#827): filed as listed there, never as its home or own. */
+  placeless?: true
 }
 
 export interface ContextNeeds {
@@ -267,7 +269,8 @@ export async function autoFile(projectPath: string, place: NamedPlace, said: str
   /* One token, one conversation: a conversation cleared into a new one in the same process is filed without it. */
   const free = !byToken(read.value, token)
   const before = ownOfKey(read.value, placeKey(place))
-  const written = born(projectPath, place, session, free ? token : null)
+  /* A task started with no place is listed where it opened and nothing more (Jalez/kehikko#827). */
+  const written = born(projectPath, place, session, free ? token : null, needs.startedOf(token)?.placeless ? { placeless: true } : {})
   if (!written.ok) {
     needs.log(`codex: ${session} could not be filed under the place it was started at — ${written.error}`)
     return false
@@ -292,7 +295,7 @@ function notesPlace(projectPath: string, place: NamedPlace): NotesPlace {
 /** Filed already, or kept out of filing by a person: never filed by itself. */
 function leftAlone(places: Places, id: string): boolean {
   const entry = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
-  return Boolean(homeOf(places, id) || entry?.ignored || entry?.detached)
+  return Boolean(homeOf(places, id) || entry?.ignored || entry?.detached || isPlaceless(places, id))
 }
 
 const ownOfKey = (places: Places, key: string): string | null => (Object.hasOwn(places.places, key) ? (places.places[key]?.own ?? places.places[key]?.current ?? null) : null)

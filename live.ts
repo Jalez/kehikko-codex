@@ -12,7 +12,7 @@ import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/fo
 import { liveState } from 'kehikot-agent-kit/serve/live'
 import { QuestionWakes, answersQuestion } from 'kehikot-agent-kit/serve/answer-wake'
 import { hadTurn } from 'kehikot-agent-kit/record/restart'
-import { placeAnswer } from 'kehikot-agent-kit/page/place'
+import { placeAnswer, spaceOf } from 'kehikot-agent-kit/page/place'
 import { activityPlace, needsYouDetail, needsYouQuestion, type Waiting } from 'kehikot-agent-kit/serve/needs-you'
 import { checkFolder } from './runFolder.ts'
 import { PREPARE_SAYS, PROJECT_ID, projectFile, readProjectFile, refusalOf } from 'kehikot-module-protocol'
@@ -30,7 +30,7 @@ import { type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, lastPromptSaid, midTurn, type CutOff } from './cutoff.ts'
 import { StatusReader } from './status.ts'
 import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State, type Top } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt,readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt,readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
@@ -465,6 +465,11 @@ export type Opening =
        */
       task?: true
       /**
+       * A task the host started with no place (Jalez/kehikko#827): listed where it opens, never that place's own and
+       * never given a home there. Never from a page.
+       */
+      placeless?: true
+      /**
        * Protocol 2.117.0: the folder a new conversation runs in (a task's `folder`, the space's worktree), checked by
        * `startFolder`. Never from a page. A conversation recorded with one is resumed there whatever this says.
        */
@@ -585,6 +590,8 @@ export interface Run {
   prepare?: true
   /** Kehikot started it for a space (`startTask`): the record keeps it once the conversation is recorded (`task`). */
   task?: true
+  /** A task started with no place (Jalez/kehikko#827): recorded as listed where it opened, with no home and not its own. */
+  placeless?: true
   /**
    * The decision its agent asked the person for (`needs-decision`) and they have not answered: an
    * Inbox item of its own, kept through the turns that follow — a module's report or another session's
@@ -2242,7 +2249,7 @@ export class Runs {
    * no, this module stopping) takes the brief with it. A Codex whose hooks are off says neither, and its
    * task is a failure that says so.
    */
-  async startTask(projectPath: string, place: NamedPlace, brief: string, wait: { ms: number; every: number } = TASK_SETTLE, given?: string, title = '', step?: TaskStep, prepare = false, folder?: string | null): Promise<{ session: string; run: Run } | Refusal> {
+  async startTask(projectPath: string, place: NamedPlace, brief: string, wait: { ms: number; every: number } = TASK_SETTLE, given?: string, title = '', step?: TaskStep, prepare = false, folder?: string | null, placeless = false): Promise<{ session: string; run: Run } | Refusal> {
     const root = projectRoot(projectPath)
     if (!root.ok) return { code: CLOSED.refused, why: root.error }
     this.know(root.value)
@@ -2250,7 +2257,7 @@ export class Runs {
     const id = given ?? this.program.newId()
     /* One that only reads is told so first (protocol 2.126.0); its program's sandbox is what holds it. */
     const said = prepare ? `${PREPARE_SAYS.brief}\n\n${brief}` : brief
-    const run = await this.start(root.value, id, { what: 'session', projectPath: root.value, place, session: null, unwatched: true, cols: TASK_COLS, rows: TASK_ROWS, brief: said, ...(prepare ? { prepare: true as const } : {}), task: true, ...(folder ? { folder } : {}) })
+    const run = await this.start(root.value, id, { what: 'session', projectPath: root.value, place, session: null, unwatched: true, cols: TASK_COLS, rows: TASK_ROWS, brief: said, ...(prepare ? { prepare: true as const } : {}), task: true, ...(placeless ? { placeless: true as const } : {}), ...(folder ? { folder } : {}) })
     if ('code' in run) return run
     run.title = title
     if (step) run.step = step
@@ -2424,7 +2431,7 @@ export class Runs {
   startedOf(token: string): Started | null {
     const run = [...this.runs.values()].find((one) => one.what === 'session' && one.token === token && !one.ended)
     const issued = this.issued.get(token)
-    if (run) return { projectPath: run.projectPath, projectId: run.projectId, place: issued && placeKey(issued.place) === run.key ? issued.place : (run.at ?? run.place ?? issued?.place)! }
+    if (run) return { projectPath: run.projectPath, projectId: run.projectId, place: issued && placeKey(issued.place) === run.key ? issued.place : (run.at ?? run.place ?? issued?.place)!, ...(run.placeless ? { placeless: true as const } : {}) }
     return issued ?? null
   }
 
@@ -2986,6 +2993,7 @@ export class Runs {
       ...(!settled && asked.brief ? { briefed: true as const } : {}),
       ...(prepare ? { prepare: true as const } : {}),
       ...(task ? { task: true as const } : {}),
+      ...(asked.placeless ? { placeless: true as const } : {}),
       touched: false,
       stirredAt: this.now(),
       printedAt: this.now(),
@@ -3070,8 +3078,13 @@ export class Runs {
        somebody assigns it (Connect, $kehikot-here). */
     const detached = read.ok && isDetached(read.value, run.settled)
     const homeless = read.ok && !homeOf(read.value, run.settled)
+    /* A task started with no place is listed at the root and never made its own or given a home there by being
+       opened (Jalez/kehikko#827): a person's say is Connect or "Make this the kehikko's own". */
+    const placelessTask = read.ok && isPlaceless(read.value, run.settled) && spaceOf(place).length === 0
     const written = detached
       ? read
+      : placelessTask
+        ? attach(run.projectPath, place, run.settled, { label: run.label, lastActive: this.now() })
       : homeless
         ? assign(run.projectPath, place, run.settled, { label: run.label, lastActive: this.now() })
         : attach(run.projectPath, place, run.settled, { label: run.label, lastActive: this.now() })
@@ -3137,7 +3150,9 @@ export class Runs {
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       if (this.taskIds.has(run.id)) this.taskIds.add(run.settled)
-      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(run.task ? { task: true } : {}), title: this.titles.get(run.settled), folder: run.folder ?? null })
+      /* A task started with no place, now or before a restart, is only listed where it opens (Jalez/kehikko#827). */
+      const placeless = run.placeless || (record.ok && isPlaceless(record.value, run.settled))
+      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(run.task ? { task: true } : {}), ...(placeless ? { placeless: true } : {}), title: this.titles.get(run.settled), folder: run.folder ?? null })
       if (!written.ok) this.log(`codex: ${written.error}`)
       run.place = null
       if (run.state) this.markWorking(run.projectPath, run.settled, run.state, !run.joined)
