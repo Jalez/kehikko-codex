@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSyn
 import { join } from 'node:path'
 
 import { CLI_TOOLS, WELL_KNOWN, isKehikkoBound, missingNeeds, moduleSkillsSchema, needSaid, skillPath, skillTextIssue, type EverywhereSkill, type KehikkoSkill, type ModuleSkill, type ProvidingManifest } from 'kehikot-module-protocol'
-import { originFor, preferred, registryDir } from 'kehikot-module-protocol/serve'
+import { askedHosts, launchSecretFile, originFor, preferred, registryDir } from 'kehikot-module-protocol/serve'
 import { writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
 
 import { KEHIKKO_OWN, agentsSkillsDir, keep, othersInstalled, sweep, type Wanted } from './agentSkills.ts'
@@ -79,6 +79,20 @@ export const PLUGIN_DIR = join(import.meta.dirname, 'plugin')
 
 export const ORIGIN_SLOT = '{{origin}}'
 export const VERSION_SLOT = '{{version}}'
+/**
+ * Where the host's launch key file goes (protocol 2.152.0, `launchSecretFile`): `$kehikot-here`'s curl
+ * reads the key from it into its `Authorization` header (`--variable`/`--expand-header`), so a
+ * conversation Kehikot did not start can still reach this module's doors, and the key is never in the
+ * skill, in argv, or printed. The file is the host's, 0600; nothing here reads or copies it.
+ */
+export const LAUNCH_KEY_SLOT = '{{launchKey}}'
+
+/** The launch key file of the host this module answers to: the one that started it, else the first it would ask. */
+export function launchKeyFile(env: Record<string, string | undefined> = process.env): string {
+  const file = launchSecretFile(askedHosts(env)[0], env)
+  /* The path sits in single quotes in the skill: one that holds a quote is left out (curl then says it cannot read it). */
+  return file && !file.includes("'") ? file : ''
+}
 
 interface Offered {
   name: string
@@ -111,8 +125,8 @@ export function skillTemplate(name: string): string | null {
 
 const sha12 = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12)
 
-export function fill(template: string, origin: string): { text: string; version: string } {
-  const placed = template.replaceAll(ORIGIN_SLOT, origin)
+export function fill(template: string, origin: string, launchKey: string = launchKeyFile()): { text: string; version: string } {
+  const placed = template.replaceAll(ORIGIN_SLOT, origin).replaceAll(LAUNCH_KEY_SLOT, launchKey)
   const version = sha12(placed)
   return { text: placed.replaceAll(VERSION_SLOT, version), version }
 }
