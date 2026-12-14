@@ -37,6 +37,8 @@ export const MACHINE = join(SCRATCH, 'machine')
 mkdirSync(MACHINE, { recursive: true })
 process.env.KEHIKOT_CODEX_ROOT = MACHINE
 process.env.KEHIKOT_CODEX_TOOL_DIRS = ''
+/* `lsof` looks only in processes named like Codex (`holders` in program.ts): a lock the test or the stand-in holds is held by Bun. */
+process.env.KEHIKOT_CODEX_HOLDERS = 'bun'
 delete process.env.KEHIKOT_CODEX_INSTALL_LINE
 delete process.env.KEHIKOT_CODEX_QUIET_MS
 

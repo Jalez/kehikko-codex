@@ -16,7 +16,7 @@ import type { Program } from './program.ts'
 import { BOOT, restartedSince } from './restarted.ts'
 import { restartNote, unguardedSaid } from './workQueue.ts'
 import { kitHolds, kitSkills, skillsText } from './skills.ts'
-import { PLACE_TOKEN, born, byToken, homeOf, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
+import { PLACE_TOKEN, born, byToken, homeOf, isPlaceless, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
 
 /**
  * What a session this module started is told of where it is, without anybody typing anything:
@@ -65,6 +65,8 @@ export interface Started {
   projectPath: string
   projectId: string | null
   place: NamedPlace
+  /** A task the host started with no place (Jalez/kehikko#827): filed as listed there, never as its home or own. */
+  placeless?: true
 }
 
 export interface ContextNeeds {
@@ -253,18 +255,22 @@ function named(key: string, places: Places, started: NamedPlace): NamedPlace | n
 
 /**
  * File a conversation this module started under the place it was started at, when the record
- * files it nowhere and nobody said otherwise (see "The filing"). True when it was filed now.
+ * files it nowhere and nobody said otherwise (see "The filing"). True when nothing is left to file:
+ * filed now, or a sub-agent's thread whose conversation is filed already.
  */
-export async function autoFile(projectPath: string, place: NamedPlace, session: string, token: string, needs: ContextNeeds): Promise<boolean> {
+export async function autoFile(projectPath: string, place: NamedPlace, said: string, token: string, needs: ContextNeeds): Promise<boolean> {
   const read = readPlaces(projectPath)
-  if (!read.ok) return false
-  const entry = Object.hasOwn(read.value.sessions, session) ? read.value.sessions[session] : undefined
-  if (homeOf(read.value, session) || entry?.ignored || entry?.detached) return false
-  if (!(await needs.program.settled(projectPath, session, 0))) return false
+  if (!read.ok || leftAlone(read.value, said)) return false
+  /* What it settles as: a sub-agent's thread (a hook run inside it) is the conversation that spawned it. */
+  const session = await needs.program.settled(projectPath, said, 0)
+  if (!session) return false
+  /* A sub-agent's thread whose conversation is filed already, or kept out: nothing is left to file, nor to wait for. */
+  if (session !== said && leftAlone(read.value, session)) return true
   /* One token, one conversation: a conversation cleared into a new one in the same process is filed without it. */
   const free = !byToken(read.value, token)
   const before = ownOfKey(read.value, placeKey(place))
-  const written = born(projectPath, place, session, free ? token : null)
+  /* A task started with no place is listed where it opened and nothing more (Jalez/kehikko#827). */
+  const written = born(projectPath, place, session, free ? token : null, needs.startedOf(token)?.placeless ? { placeless: true } : {})
   if (!written.ok) {
     needs.log(`codex: ${session} could not be filed under the place it was started at — ${written.error}`)
     return false
@@ -284,6 +290,12 @@ function notesPlace(projectPath: string, place: NamedPlace): NotesPlace {
     kehikko: kehikko ? { key: kehikko, ...(place.kehikkoName ? { name: place.kehikkoName } : {}) } : null,
     ...(place.space?.length ? { space: place.space.map((step) => ({ ...step })) } : {}),
   }
+}
+
+/** Filed already, or kept out of filing by a person: never filed by itself. */
+function leftAlone(places: Places, id: string): boolean {
+  const entry = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
+  return Boolean(homeOf(places, id) || entry?.ignored || entry?.detached || isPlaceless(places, id))
 }
 
 const ownOfKey = (places: Places, key: string): string | null => (Object.hasOwn(places.places, key) ? (places.places[key]?.own ?? places.places[key]?.current ?? null) : null)

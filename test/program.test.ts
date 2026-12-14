@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-import { HOOK_KEYS, PROGRAM, topOf, deniedWrite, hasBrew, installFor, npmPrefix, TELLS, codexHome, firstPrompt, headOf, hookHash, home, learnSession, metaOf, nativeOf, readLsof, recordFile, sessionName } from '../program.ts'
+import { HOOK_KEYS, PROGRAM, topOf, deniedWrite, hasBrew, installFor, npmPrefix, TELLS, codexHome, firstPrompt, headOf, hookHash, holders, home, learnSession, metaOf, nativeOf, readLsof, recordFile, sessionName } from '../program.ts'
 import { CONFIG, HOME, MACHINE } from './setup.ts'
 
 /**
@@ -313,6 +313,23 @@ describe('which process holds which conversation', () => {
   test('lsof’s fields are read for the lock files and nothing else', () => {
     const said = readLsof(`p4545\nf46\nn/h/thread-writer-locks/${A}.lock\np77\nn/h/thread-writer-locks/not-a-lock\nn/h/thread-writer-locks/${B}.lock\n`)
     expect([...said]).toEqual([[A, 4545], [B, 77]])
+  })
+
+  test('lsof looks only in processes named like Codex, and the names added for it', () => {
+    expect(holders({})).toEqual(['/codex/i'])
+    expect(holders({ KEHIKOT_CODEX_HOLDERS: 'bun, bun,-x;rm,a-very-long-process-name' })).toEqual(['/codex/i', 'bun'])
+  })
+
+  test('a lock file held by a process not named like Codex is not looked for', async () => {
+    const locks = join(CONFIG, 'thread-writer-locks')
+    mkdirSync(locks, { recursive: true })
+    const fd = openSync(join(locks, `${B}.lock`), 'a')
+    try {
+      expect(await PROGRAM.active('codex', { ...process.env, KEHIKOT_CODEX_HOLDERS: '' })).toEqual({ known: true, active: [] })
+    } finally {
+      closeSync(fd)
+      rmSync(locks, { recursive: true, force: true })
+    }
   })
 
   test('a lock file a process holds is a conversation running there; one nobody holds is not', async () => {

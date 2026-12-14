@@ -5,8 +5,10 @@ import { join } from 'node:path'
 
 import { AGENT_TASKS, CONVERSATIONS_FINDER, HOST_CALLER, SERVICE_CALLER_HEADER, SERVICE_PASS_HEADER, agentTaskView, conversationsBringResult, conversationsFindResult, serviceDescriptor } from 'kehikot-module-protocol'
 
-import { BRING_PATH, FIND_PATH, START_PATH, answerHost, bringConversation, findConversations, names, placeFrom, placeTo, startConversation, type HostNeeds } from '../hostServices.ts'
+import { placeOfConversation } from 'kehikot-agent-kit/page/place'
+import { BRING_PATH, FIND_PATH, START_PATH, answerHost, bringConversation, findConversations, names, placeTo, startConversation, type HostNeeds } from '../hostServices.ts'
 import { CLOSED, Runs, TICKET, headless, opening, type Pty, type Run, type Viewer } from '../live.ts'
+import { listing, type Listing } from '../doors.ts'
 import { MANIFEST } from '../manifest.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, learnSession, promptArg, type Program, type Recorded } from '../program.ts'
@@ -59,6 +61,7 @@ function stubRuns(more: Partial<HostNeeds['runs']> = {}): HostNeeds['runs'] & { 
     sessions: () => [],
     running: async () => ({ known: true, active: [] }),
     find: () => null,
+    holding: () => false,
     sessionOf: (asked) => asked,
     told: (projectPath, assigned) => void heard.push({ projectPath, assigned }),
     startTask: async () => ({ code: CLOSED.refused, why: 'not in this test' }),
@@ -155,30 +158,56 @@ describe('bring', () => {
     expect(read.ok && Object.values(read.value.places).some((entry) => entry.sessions.includes(A))).toBe(false)
   })
 
+  test('re-files a conversation from one place to another: the old place lets it go (#817)', async () => {
+    const dir = project()
+    record(A, dir, ['build the model'], 1_000_000)
+    const old = { epic: 'docs', parts: [], kehikko: { key: 'a1b2c3d4' } }
+    assign(dir, old, A)
+    const said = await bringConversation({ project: dir, session: A, to: PLACE, from: OTHER }, needs())
+    expect(said.outcome).toBe('brought')
+    const read = readPlaces(dir)
+    if (!read.ok) throw new Error(read.error)
+    expect(read.value.places[placeKey(old)]?.sessions).toEqual([])
+    expect(read.value.places[placeKey(old)]?.own).toBeUndefined()
+    expect(homeOf(read.value, A)).toBe(placeKey({ epic: 'parser', parts: ['lexer'], kehikko: { key: 'a1b2c3d4' } }))
+  })
+
   test('a move made while Codex is asked is not overwritten', async () => {
     const dir = project()
     const racing: typeof PROGRAM.sessions = async () => {
-      assign(dir, placeFrom(OTHER), A)
+      assign(dir, placeOfConversation(OTHER), A)
       return [{ id: A, label: '', firstPrompt: '', lastPrompt: '', prs: [], next: [], lastActive: 1, cwd: dir }]
     }
     const said = await bringConversation({ project: dir, session: A, to: PLACE, from: null }, { program: { ...PROGRAM, sessions: racing }, runs: stubRuns() })
     expect(said).toMatchObject({ outcome: 'elsewhere', place: OTHER })
     const read = readPlaces(dir)
-    expect(read.ok && homeOf(read.value, A)).toBe(placeKey(placeFrom(OTHER)))
+    expect(read.ok && homeOf(read.value, A)).toBe(placeKey(placeOfConversation(OTHER)))
   })
 
   test('the handle `start` answered stands for the conversation it started, its run ended or not', async () => {
     const dir = project()
     const w = world()
-    await w.runs.startTask(dir, placeFrom(OTHER), 'do it', { ms: 2000, every: 5 }, OPENED, 'Do it')
+    await w.runs.startTask(dir, placeOfConversation(OTHER), 'do it', { ms: 2000, every: 5 }, OPENED, 'Do it')
     expect(w.runs.sessionOf(OPENED)).toBe(REAL)
     const said = await bringConversation({ project: dir, session: OPENED, to: PLACE, from: OTHER }, { program: PROGRAM, runs: w.runs })
     expect(said).toMatchObject({ outcome: 'brought', place: PLACE })
     const read = readPlaces(dir)
-    expect(read.ok && homeOf(read.value, REAL)).toBe(placeKey(placeFrom(PLACE)))
+    expect(read.ok && homeOf(read.value, REAL)).toBe(placeKey(placeOfConversation(PLACE)))
     learnSession('f6666666-6666-4666-8666-666666666666', A)
     expect(w.runs.sessionOf('f6666666-6666-4666-8666-666666666666')).toBe(A)
     expect(w.runs.sessionOf(B)).toBe(B)
+  })
+
+  test('a running conversation brought elsewhere takes its new place at once: its token says the new place', async () => {
+    const dir = project()
+    const w = world(true)
+    await w.runs.startTask(dir, placeOfConversation(OTHER), 'do it', { ms: 2000, every: 5 }, OPENED, 'Do it')
+    const run = w.runs.find(REAL)!
+    expect(run.token).toBeTruthy()
+    expect(placeKey(w.runs.startedOf(run.token!)!.place)).toBe(placeKey(placeOfConversation(OTHER)))
+    const said = await bringConversation({ project: dir, session: REAL, to: PLACE, from: OTHER }, { program: PROGRAM, runs: w.runs })
+    expect(said).toMatchObject({ outcome: 'brought', place: PLACE, resumed: true })
+    expect(placeKey(w.runs.startedOf(run.token!)!.place)).toBe(placeKey(placeOfConversation(PLACE)))
   })
 
   test('says resumed when this module holds the conversation’s terminal', async () => {
@@ -230,13 +259,14 @@ class Watcher implements Viewer {
   }
 }
 
-function world() {
+/** `token`: Codex takes `-c`, so the run is given a place token (and its doors, none here, and a scratch config folder). */
+function world(token = false) {
   const ptys: FakePty[] = []
   const held = new Map<string, Recorded[]>()
   const program: Program = {
     ...PROGRAM,
     find: () => ({ file: '/fake/bin/codex', looked: [], usual: [] }),
-    supports: async () => ({ ok: true, missing: null, tells: false, lists: true, names: false, configures: false, plugins: false }),
+    supports: async () => ({ ok: true, missing: null, tells: false, lists: true, names: false, configures: token, plugins: false }),
     active: async () => ({ known: true, active: [] }),
     newId: () => OPENED,
     /* Codex names the conversation once its first prompt is in: here, as soon as it was spawned with one. */
@@ -247,6 +277,7 @@ function world() {
   }
   const runs = new Runs({
     program,
+    ...(token ? { doors: async () => [], configBase: project() } : {}),
     grace: 60_000,
     quiet: 30 * 60_000,
     heldWait: 0,
@@ -292,7 +323,7 @@ describe('start', () => {
   test('its title is its label, kept over its first prompt, the brief', async () => {
     const dir = project()
     const w = world()
-    await w.runs.startTask(dir, placeFrom(PLACE), 'Adopt !4721', { ms: 2000, every: 5 }, undefined, 'Parser task')
+    await w.runs.startTask(dir, placeOfConversation(PLACE), 'Adopt !4721', { ms: 2000, every: 5 }, undefined, 'Parser task')
     const label = () => {
       const read = readPlaces(dir)
       return read.ok ? read.value.sessions[REAL]?.label : null
@@ -306,6 +337,26 @@ describe('start', () => {
     expect(w.runs.titled(REAL, { label: 'Own title', firstPrompt: 'Adopt !4721' })).toBe('Own title')
     expect(w.runs.titled(REAL, { label: 'Adopt !4721', firstPrompt: 'Adopt !4721' })).toBe('Parser task')
     expect(w.runs.titled(A, { label: 'x', firstPrompt: 'x' })).toBe('x')
+  })
+
+  test('a task’s title is still its label in the list after the module restarts, over the brief Codex calls it by', async () => {
+    const dir = project()
+    const w = world()
+    await w.runs.startTask(dir, placeOfConversation(PLACE), 'Adopt !4721', { ms: 2000, every: 5 }, undefined, 'Fix the list')
+    await w.runs.settle(w.runs.find(REAL)!)
+    w.runs.endAll()
+    /* A restart: a fresh `Runs` over the same project record; Codex still calls it by its first prompt. */
+    const again = world()
+    const program: Program = {
+      ...PROGRAM,
+      find: () => ({ file: '/fake/bin/codex', looked: [], usual: [] }),
+      supports: async () => ({ ok: true, missing: null, tells: false, lists: true, names: false, configures: false, plugins: false }),
+      active: async () => ({ known: true, active: [] }),
+      sessions: async () => [{ id: REAL, label: 'Adopt !4721', firstPrompt: 'Adopt !4721', lastActive: 1_000_000 }],
+    }
+    const said = (await listing(dir, placeKey(placeOfConversation(PLACE)), again.runs, program)) as Listing
+    expect(said.ok).toBe(true)
+    expect(said.sessions.find((one) => one.id === REAL)?.label).toBe('Fix the list')
   })
 
   test('the service accepts at once, then starts it and reports the conversation’s id; a null place is the project itself', async () => {

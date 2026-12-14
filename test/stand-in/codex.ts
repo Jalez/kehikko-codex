@@ -38,7 +38,13 @@ if (argv[0] === '--help') {
   if (!process.env.STANDIN_OLD) out('  resume   Resume a previous interactive session\n')
   out('  features Inspect feature flags\n\nOptions:\n  -c, --config <key=value>  Override a configuration value\n')
   out('      --dangerously-bypass-hook-trust  Run enabled hooks without requiring persisted hook trust\n')
-  if (!process.env.STANDIN_NOREADS) out('  -s, --sandbox <SANDBOX_MODE>  Select the sandbox policy to use when executing model-generated shell commands\n')
+  if (!process.env.STANDIN_NOREADS) {
+    out('  -s, --sandbox <SANDBOX_MODE>\n          Select the sandbox policy to use when executing model-generated shell commands\n\n')
+    out('          [possible values: read-only, workspace-write, danger-full-access]\n\n')
+  }
+  /* STANDIN_NOAUTO=1: a copy from before auto-review. */
+  if (!process.env.STANDIN_NOAUTO) out('      --approve-for-me\n          Route approval requests through automatic review using the workspace-write sandbox\n\n')
+  out('      --dangerously-bypass-approvals-and-sandbox\n          Skip all confirmation prompts and execute commands without sandboxing. EXTREMELY\n          DANGEROUS. Intended solely for running in environments that are externally sandboxed\n')
   process.exit(0)
 }
 if (argv[0] === 'features' && argv[1] === 'list') {
@@ -132,14 +138,15 @@ let source = 'startup'
 let line: string | undefined
 if (rest[0] === 'resume') {
   session = rest[1] ?? null
-  line = rest[2]
+  /* An option after it (`--sandbox`, `--approve-for-me`, `--add-dir`) is not a line, as for the real one. */
+  line = rest[2]?.startsWith('-') ? undefined : rest[2]
   const file = session ? rolloutOf(session) : null
   if (!file) {
     out(`No saved session found with ID ${session}\n`)
     process.exit(1)
   }
   source = 'resume'
-} else if (rest[0]) {
+} else if (rest[0] && !rest[0].startsWith('-')) {
   /* `codex [PROMPT]`: a new conversation whose first line is the prompt. */
   line = rest[0]
 }
