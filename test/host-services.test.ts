@@ -8,6 +8,7 @@ import { AGENT_TASKS, CONVERSATIONS_FINDER, HOST_CALLER, SERVICE_CALLER_HEADER, 
 import { placeOfConversation } from 'kehikot-agent-kit/page/place'
 import { BRING_PATH, FIND_PATH, START_PATH, answerHost, bringConversation, findConversations, names, placeTo, startConversation, type HostNeeds } from '../hostServices.ts'
 import { CLOSED, Runs, TICKET, headless, opening, type Pty, type Run, type Viewer } from '../live.ts'
+import { listing, type Listing } from '../doors.ts'
 import { MANIFEST } from '../manifest.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, learnSession, promptArg, type Program, type Recorded } from '../program.ts'
@@ -321,6 +322,26 @@ describe('start', () => {
     expect(w.runs.titled(REAL, { label: 'Own title', firstPrompt: 'Adopt !4721' })).toBe('Own title')
     expect(w.runs.titled(REAL, { label: 'Adopt !4721', firstPrompt: 'Adopt !4721' })).toBe('Parser task')
     expect(w.runs.titled(A, { label: 'x', firstPrompt: 'x' })).toBe('x')
+  })
+
+  test('a task’s title is still its label in the list after the module restarts, over the brief Codex calls it by', async () => {
+    const dir = project()
+    const w = world()
+    await w.runs.startTask(dir, placeOfConversation(PLACE), 'Adopt !4721', { ms: 2000, every: 5 }, undefined, 'Fix the list')
+    await w.runs.settle(w.runs.find(REAL)!)
+    w.runs.endAll()
+    /* A restart: a fresh `Runs` over the same project record; Codex still calls it by its first prompt. */
+    const again = world()
+    const program: Program = {
+      ...PROGRAM,
+      find: () => ({ file: '/fake/bin/codex', looked: [], usual: [] }),
+      supports: async () => ({ ok: true, missing: null, tells: false, lists: true, names: false, configures: false, plugins: false }),
+      active: async () => ({ known: true, active: [] }),
+      sessions: async () => [{ id: REAL, label: 'Adopt !4721', firstPrompt: 'Adopt !4721', lastActive: 1_000_000 }],
+    }
+    const said = (await listing(dir, placeKey(placeOfConversation(PLACE)), again.runs, program)) as Listing
+    expect(said.ok).toBe(true)
+    expect(said.sessions.find((one) => one.id === REAL)?.label).toBe('Fix the list')
   })
 
   test('the service accepts at once, then starts it and reports the conversation’s id; a null place is the project itself', async () => {
