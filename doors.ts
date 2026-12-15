@@ -417,7 +417,7 @@ export async function listing(
   for (const run of live) {
     const id = run.settled ?? run.id
     /* One a person disconnected is not put back by its run still going. */
-    if (ours(run) && run.key === key && !here.includes(id) && !isDetached(read.value, id)) here.push(id)
+    if (ours(run) && keyNow(run) === key && !here.includes(id) && !isDetached(read.value, id)) here.push(id)
   }
 
   const install = program.install()
@@ -464,13 +464,20 @@ export async function listing(
       id: run.settled ?? run.id,
       label: run.label,
       projectPath: run.projectPath,
-      place: run.key,
-      here: ours(run) && run.key === key && !isDetached(read.value, run.settled ?? run.id),
+      place: keyNow(run),
+      here: ours(run) && keyNow(run) === key && !isDetached(read.value, run.settled ?? run.id),
       startedAt: run.startedAt,
       ...stated(run),
     })),
   }
 }
+
+/**
+ * The key of the place a run is on now: where a host filed it since (`holding` moves `at`), else where it was
+ * opened. `key` is the opening place's and never moves, so a running conversation moved by a host was listed at
+ * both its old place and its new one.
+ */
+const keyNow = (run: Run): string | null => (run.at ? placeKey(run.at) : run.key)
 
 /** Where the program was looked for, in few enough words for one sentence. The whole list is `looked`. */
 export function lookedIn(usual: readonly string[], at = home()): string {
@@ -627,7 +634,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<string
     const all = sessionsAt(read.value, key)
     for (const run of live) {
       const id = run.settled ?? run.id
-      if (sameProject(run, root.value) && run.key === key && !all.includes(id) && !isDetached(read.value, id)) all.push(id)
+      if (sameProject(run, root.value) && keyNow(run) === key && !all.includes(id) && !isDetached(read.value, id)) all.push(id)
     }
     const here = all.map(session)
     const openable = here.filter((one) => !('missing' in one))

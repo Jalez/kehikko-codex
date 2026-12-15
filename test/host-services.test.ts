@@ -210,6 +210,28 @@ describe('bring', () => {
     expect(placeKey(w.runs.startedOf(run.token!)!.place)).toBe(placeKey(placeOfConversation(PLACE)))
   })
 
+  test('a running conversation brought elsewhere is listed at its new place only, not at the one it left', async () => {
+    const dir = project()
+    const w = world(true)
+    await w.runs.startTask(dir, placeOfConversation(OTHER), 'do it', { ms: 2000, every: 5 }, OPENED, 'Do it')
+    const left = placeKey(placeOfConversation(OTHER))
+    const to = placeKey(placeOfConversation(PLACE))
+    const at = async (key: string) => (await listing(dir, key, w.runs)) as Listing
+    expect((await at(left)).sessions.map((one) => one.id)).toContain(REAL)
+
+    expect(await bringConversation({ project: dir, session: REAL, to: PLACE, from: OTHER }, { program: PROGRAM, runs: w.runs })).toMatchObject({ outcome: 'brought', resumed: true })
+    const read = readPlaces(dir)
+    expect(read.ok && homeOf(read.value, REAL)).toBe(to)
+
+    /* The record says the new place; the live listing says the same, and nothing of it is left behind. */
+    const before = await at(left)
+    expect(before.sessions.map((one) => one.id)).not.toContain(REAL)
+    expect(before.running.find((one) => one.id === REAL)).toMatchObject({ place: to, here: false })
+    const after = await at(to)
+    expect(after.sessions.find((one) => one.id === REAL)).toMatchObject({ running: true })
+    expect(after.running.find((one) => one.id === REAL)).toMatchObject({ place: to, here: true })
+  })
+
   test('says resumed when this module holds the conversation’s terminal', async () => {
     const dir = project()
     record(A, dir, ['fix the parser'], 1_000_000)
