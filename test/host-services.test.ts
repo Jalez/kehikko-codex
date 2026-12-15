@@ -8,11 +8,12 @@ import { AGENT_TASKS, CONVERSATIONS_FINDER, HOST_CALLER, SERVICE_CALLER_HEADER, 
 import { placeOfConversation } from 'kehikot-agent-kit/page/place'
 import { BRING_PATH, FIND_PATH, START_PATH, answerHost, bringConversation, findConversations, names, placeTo, startConversation, type HostNeeds } from '../hostServices.ts'
 import { CLOSED, Runs, TICKET, headless, opening, type Pty, type Run, type Viewer } from '../live.ts'
-import { listing, type Listing } from '../doors.ts'
+import { answer, listing, type Listing } from '../doors.ts'
+import { decide } from '../src/view/places.ts'
 import { MANIFEST } from '../manifest.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, learnSession, promptArg, type Program, type Recorded } from '../program.ts'
-import { assign, homeOf, ignore, readPlaces } from '../record.ts'
+import { assign, attach, homeOf, ignore, readPlaces } from '../record.ts'
 import { removeRollout, rolloutPath, typed } from './transcripts.ts'
 
 /**
@@ -317,7 +318,7 @@ function world(token = false) {
       return pty
     },
   })
-  return { runs, ptys }
+  return { runs, ptys, held, program }
 }
 
 describe('start', () => {
@@ -461,5 +462,103 @@ describe('only the host', () => {
     expect(finder).toEqual({ name: 'Codex', program: 'Codex', find: FIND_PATH, bring: BRING_PATH })
     expect(tasks).toMatchObject({ start: START_PATH })
     expect(agentTaskView(tasks!, A)).toBe(`/app?session=${A}`)
+  })
+})
+
+/* Jalez/kehikko-codex#121: a running conversation moved with `set_my_place` (the host's `bring`) was still listed,
+   and opened by itself, in the space it left, because a live run was listed at the place it was launched at. It is
+   on the place it was filed under, in the per-place list the page's chooser opens from and in the `sessions` door,
+   while its process keeps running. */
+describe('a running conversation moved to another space', () => {
+  const FROM = OTHER
+  const TO = PLACE
+  const keyFrom = placeKey(placeOfConversation(FROM))
+  const keyTo = placeKey(placeOfConversation(TO))
+  const HELD = Symbol.for('kehikot.codex.runs')
+  const shared = globalThis as Record<symbol, unknown>
+
+  /** What the `sessions` door lists at one place, asked with this world's runs. */
+  async function door(runs: Runs, dir: string, place: typeof PLACE): Promise<string[]> {
+    const was = shared[HELD]
+    shared[HELD] = runs
+    try {
+      const reply = await answer('POST', '/mcp', new URLSearchParams(), { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'sessions', arguments: { projectPath: dir, place: { epic: place.epic, parts: place.parts, kehikko: place.kehikko } } } }, null)
+      const text = (reply?.body as { result?: { content?: { text: string }[] } }).result?.content?.[0]?.text ?? ''
+      const json = text.slice(text.indexOf('['))
+      return json.startsWith('[') ? (JSON.parse(json) as { id: string }[]).map((one) => one.id) : []
+    } finally {
+      shared[HELD] = was
+    }
+  }
+
+  /** The place as its page reads it: who is listed, which run it calls its own, and what opens by itself. */
+  async function at(w: ReturnType<typeof world>, dir: string, key: string) {
+    const said = (await listing(dir, key, w.runs, w.program)) as Listing
+    const opens = decide(said)
+    return {
+      listed: said.sessions.map((one) => one.id),
+      here: said.running.filter((one) => one.here).map((one) => one.id),
+      opens: opens.do === 'open' ? opens.session : opens.do,
+    }
+  }
+
+  async function started() {
+    const dir = project()
+    const w = world(true)
+    await w.runs.startTask(dir, placeOfConversation(FROM), 'do it', { ms: 2000, every: 5 }, OPENED, 'Do it')
+    const run = w.runs.find(REAL)!
+    expect(run.ended).toBe(false)
+    expect((await at(w, dir, keyFrom)).opens).toBe(REAL)
+    return { dir, w, run }
+  }
+
+  const move = (w: ReturnType<typeof world>, dir: string, from: typeof PLACE, to: typeof PLACE) =>
+    bringConversation({ project: dir, session: REAL, to, from }, { program: w.program, runs: w.runs })
+
+  test('the space it left, now empty, no longer lists or opens it; the one it went to does, and nothing restarted', async () => {
+    const { dir, w, run } = await started()
+    expect(await move(w, dir, FROM, TO)).toMatchObject({ outcome: 'brought', resumed: true })
+
+    expect(await at(w, dir, keyFrom)).toEqual({ listed: [], here: [], opens: null })
+    expect(await at(w, dir, keyTo)).toEqual({ listed: [REAL], here: [REAL], opens: REAL })
+    expect(await door(w.runs, dir, FROM)).toEqual([])
+    expect(await door(w.runs, dir, TO)).toEqual([REAL])
+
+    /* The same run, still going, with the one terminal it had. */
+    expect(w.runs.find(REAL)).toBe(run)
+    expect(run.ended).toBe(false)
+    expect(w.ptys).toHaveLength(1)
+  })
+
+  test('there and back, and there again: it is listed only where it is each time', async () => {
+    const { dir, w, run } = await started()
+    await move(w, dir, FROM, TO)
+    expect(await move(w, dir, TO, FROM)).toMatchObject({ outcome: 'brought', resumed: true })
+    expect(await at(w, dir, keyFrom)).toEqual({ listed: [REAL], here: [REAL], opens: REAL })
+    expect(await at(w, dir, keyTo)).toEqual({ listed: [], here: [], opens: null })
+    expect(await door(w.runs, dir, FROM)).toEqual([REAL])
+    expect(await door(w.runs, dir, TO)).toEqual([])
+
+    await move(w, dir, FROM, TO)
+    expect(await at(w, dir, keyFrom)).toEqual({ listed: [], here: [], opens: null })
+    expect(await at(w, dir, keyTo)).toEqual({ listed: [REAL], here: [REAL], opens: REAL })
+    expect(await door(w.runs, dir, FROM)).toEqual([])
+    expect(await door(w.runs, dir, TO)).toEqual([REAL])
+    expect(w.runs.find(REAL)).toBe(run)
+    expect(run.ended).toBe(false)
+    expect(w.ptys).toHaveLength(1)
+  })
+
+  test('another conversation of the space it left stays there, and is what opens there now', async () => {
+    const { dir, w } = await started()
+    record(C, dir, ['the other conversation of docs'], 900_000)
+    w.held.set(dir, [...(w.held.get(dir) ?? []), { id: C, label: 'the other conversation of docs', firstPrompt: 'the other conversation of docs', lastActive: 900_000 }])
+    attach(dir, placeOfConversation(FROM), C)
+
+    await move(w, dir, FROM, TO)
+    expect(await at(w, dir, keyFrom)).toEqual({ listed: [C], here: [], opens: C })
+    expect(await at(w, dir, keyTo)).toEqual({ listed: [REAL], here: [REAL], opens: REAL })
+    expect(await door(w.runs, dir, FROM)).toEqual([C])
+    expect(await door(w.runs, dir, TO)).toEqual([REAL])
   })
 })
