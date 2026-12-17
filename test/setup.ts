@@ -5,10 +5,8 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { GlobalRegistrator } from '@happy-dom/global-registrator'
-
 /**
- * A document, for the tests that render one — and a machine of their own.
+ * A machine of its own, for the run.
  *
  * Everything this module reads outside a project is pointed at a scratch
  * folder HERE, before any test file is imported, so that no test can read
@@ -17,9 +15,9 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
  * folder, the module registry and PATH are all the test's own. A test that
  * wants a `codex` puts the stand-in (`test/stand-in/codex`) on its PATH.
  */
-export const SCRATCH = mkdtempSync(join(tmpdir(), 'kehikko-codex-test-'))
-export const HOME = join(SCRATCH, 'home')
-export const CONFIG = join(SCRATCH, 'codex-home')
+const SCRATCH = mkdtempSync(join(tmpdir(), 'kehikko-codex-test-'))
+const HOME = join(SCRATCH, 'home')
+const CONFIG = join(SCRATCH, 'codex-home')
 mkdirSync(HOME, { recursive: true })
 mkdirSync(CONFIG, { recursive: true })
 process.env.HOME = HOME
@@ -33,7 +31,7 @@ process.env.KEHIKOT_ORIGINS = 'http://127.0.0.1:9'
 /* Neither this machine's Homebrew nor its npm is looked for, or run, and the places outside the home folder
    (/opt/homebrew/bin, /usr/local/bin, Codex.app) are looked for under an empty folder of the test's own: a Mac
    with Codex installed finds nothing there. */
-export const MACHINE = join(SCRATCH, 'machine')
+const MACHINE = join(SCRATCH, 'machine')
 mkdirSync(MACHINE, { recursive: true })
 process.env.KEHIKOT_CODEX_ROOT = MACHINE
 process.env.KEHIKOT_CODEX_TOOL_DIRS = ''
@@ -41,5 +39,3 @@ process.env.KEHIKOT_CODEX_TOOL_DIRS = ''
 process.env.KEHIKOT_CODEX_HOLDERS = 'bun'
 delete process.env.KEHIKOT_CODEX_INSTALL_LINE
 delete process.env.KEHIKOT_CODEX_QUIET_MS
-
-GlobalRegistrator.register()
