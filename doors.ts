@@ -1,6 +1,10 @@
 import { saidVars } from './posting.ts'
 import { inRecordedFolders } from './runFolder.ts'
 import { waitingWords } from 'kehikot-agent-kit/serve/needs-you'
+import { deleteExtra, type DeletePort } from 'kehikot-agent-kit/serve/delete-extra'
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { HELD_PATH, PLACE_FACTS_PARAM, PROJECT_ID, doorContext, doorSpace, epicPartsOf, manifestSchema, readTellFinished, tellFinishedTool, type Manifest } from 'kehikot-module-protocol'
 import { answerMessageTool, callToken, deliveryReply, messageToolsFor, establishBuild, hostHasProject, hostPlace, hostProject, NO_HOST_ANSWERED, hostVouches, refuseTicket, sameTicket, settingsDoor, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
@@ -8,8 +12,8 @@ import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
 import { TICKET, elsewhereOf, placeOf, sameProject, theRuns, type Elsewhere, type Run, type Runs } from './live.ts'
 import { ADOPT, DELIVER_PATH, ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, spaceKeyOf, type Place } from './place.ts'
-import { PROGRAM, headOf, home, type Program, type Recorded, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, WHERE, assign, detach, follow, homeOf, isDetached, listedAt, ownOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, sessionsAt, writeSettings, type NamedPlace, type Places } from './record.ts'
+import { PROGRAM, headOf, home, recordFile, sessionsRoot, type Program, type Recorded, type Running, type State } from './program.ts'
+import { PLACE_TOKEN, WHERE, assign, detach, disconnect, follow, homeOf, isCleared, isDetached, listedAt, ownOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, sessionsAt, writeSettings, type NamedPlace, type Places } from './record.ts'
 import { here } from './here.ts'
 import { placeSpace } from './spaces.ts'
 import { isSkillPath, serveFrom, skillAt, skillDeclarations } from './skills.ts'
@@ -159,6 +163,8 @@ export interface Row {
    * list agrees with the file.
    */
   missing?: true
+  /** A run Kehikot started for the space: listed while it is not done, and never what the place opens. */
+  task?: true
   /**
    * Set when Codex is running it in a process this module did not
    * start, as the program itself said a moment ago (its processes in `ps`, `active` in program.ts):
@@ -410,6 +416,8 @@ export async function listing(
       ...stated(run),
       /* Neither the program's nor running: all there is of it here is the row in the record. */
       ...(known.has(id) || run ? {} : { missing: true as const }),
+      /* A run Kehikot started for the space: never what the place opens, and gone from it once done (the agent kit's `record/runs`). */
+      ...(kept?.task && !kept.kept ? { task: true as const } : {}),
       ...besides(id, run, running, runs),
     }
   }
@@ -418,7 +426,7 @@ export async function listing(
   for (const run of live) {
     const id = run.settled ?? run.id
     /* One a person disconnected is not put back by its run still going. */
-    if (ours(run) && keyNow(run) === key && !here.includes(id) && !isDetached(read.value, id)) here.push(id)
+    if (ours(run) && keyNow(run) === key && !here.includes(id) && !isDetached(read.value, id) && !isCleared(read.value, id)) here.push(id)
   }
 
   const install = program.install()
@@ -649,7 +657,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<string
     const here = all.map(session)
     const openable = here.filter((one) => !('missing' in one))
     const kept = here.length > openable.length ? ` It also lists ${here.length - openable.length} that ${PROGRAM.name} has no record of on this computer, which cannot be opened here.` : ''
-    if (openable.length > 1) return `This place (${key}) has ${openable.length} sessions. Opening the module here opens one at once — the one last open there, else its own, else the most recently active — and its View menu lists the others.${kept}${unasked}\n${JSON.stringify(here, null, 2)}`
+    if (openable.length > 1) return `This place (${key}) has ${openable.length} sessions. Opening the module here opens its own at once, else the most recently active one a person put there (never a run Kehikot started for the space) — and its View menu lists the others.${kept}${unasked}\n${JSON.stringify(here, null, 2)}`
     if (openable.length === 1) {
       const one = openable[0]!
       const how = one.running
@@ -991,7 +999,86 @@ export async function answer(
     return written.ok ? ok({ ok: true }) : bad(written.error)
   }
 
+  /* Delete one of a place's other conversations (the agent kit's `deleteExtra`): asked once, then done. */
+  if (path === '/api/delete-other' && method === 'POST') {
+    const id = typeof body?.session === 'string' ? body.session : ''
+    const key = typeof body?.key === 'string' ? body.key : ''
+    if (!PROGRAM.isId(id)) return bad('that is not a session id')
+    if (!readPlaceKey(key)) return bad('that is not a place this module wrote')
+    const root = projectRoot(typeof body?.projectPath === 'string' ? body.projectPath : null)
+    if (!root.ok) return bad(root.error)
+    const answer = await deleteExtra(deletePort(), { projectPath: root.value, key, session: id, confirm: body?.confirm === true })
+    if (answer.outcome === 'deleted') theRuns().told(root.value)
+    return ok({ ok: true, ...answer })
+  }
+
   return bad('not here', 404)
+}
+
+/** Runs `codex archive <id>` as the module runs the program (its binary, its environment); true when it archived. */
+function archive(id: string): Promise<boolean> {
+  const { file } = PROGRAM.find()
+  if (!file) return Promise.resolve(false)
+  return new Promise((done) => {
+    const child = execFile(file, ['archive', id], { timeout: 20_000, env: PROGRAM.environment() }, (error) => done(!error))
+    child.on('error', () => done(false))
+    child.stdin?.end()
+  })
+}
+
+/** Where Codex keeps a rollout file once archived (`archived_sessions`, beside `sessions`), else where it is. */
+function archivedAt(file: string): string {
+  const moved = join(dirname(sessionsRoot()), 'archived_sessions', basename(file))
+  return existsSync(moved) ? moved : file
+}
+
+/**
+ * What Delete needs of this module: the record, what is running, and Codex's own record of the conversation.
+ * Codex's `codex archive <session>` archives a saved session by id, and it does not delete the rollout file: Codex
+ * moves it aside (`archived_sessions`), so the file is said as left on disk, where it is now.
+ */
+export function deletePort(): DeletePort {
+  const entryOf = (projectPath: string, id: string) => {
+    const read = readPlaces(projectPath)
+    return read.ok && Object.hasOwn(read.value.sessions, id) ? read.value.sessions[id]! : undefined
+  }
+  return {
+    program: PROGRAM.name,
+    place(projectPath, key) {
+      const read = readPlaces(projectPath)
+      if (!read.ok) return null
+      return { sessions: sessionsAt(read.value, key), own: ownOf(read.value, key) }
+    },
+    async title(projectPath, id) {
+      const one = entryOf(projectPath, id)
+      const kept = theRuns().find(id)?.label || one?.title || one?.label
+      if (kept) return kept
+      /* Connected from elsewhere: what Codex calls it. */
+      return (await PROGRAM.sessions(projectPath, [id])).find((said) => said.id === id)?.label ?? ''
+    },
+    doing(projectPath, id) {
+      const state = theRuns().find(id)?.state ?? null
+      const one = entryOf(projectPath, id)
+      if (state === 'working' || (state === null && (one?.working || one?.stated?.state === 'working'))) return 'working'
+      if (state === 'needs-you' || (state === null && one?.stated?.state === 'needs-you')) return 'needs-you'
+      return null
+    },
+    decisionWaiting: (projectPath, id) => Boolean(entryOf(projectPath, id)?.decision),
+    async wouldForget(projectPath, id) {
+      const file = await recordFile(projectPath, id)
+      return { removed: [], left: file ? [`Codex archives its saved session (codex archive), and its rollout file is kept, at ${archivedAt(file)}`] : [] }
+    },
+    disconnect: (projectPath, id) => {
+      const written = disconnect(projectPath, id)
+      return written.ok ? { ok: true } : written
+    },
+    async forget(projectPath, id) {
+      const file = await recordFile(projectPath, id)
+      if (!file) return { removed: [], left: [] }
+      if (!(await archive(id))) return { removed: [], left: [file] }
+      return { removed: [], left: [`Codex’s saved session is archived, its rollout file kept at ${archivedAt(file)}`] }
+    },
+  }
 }
 
 /**

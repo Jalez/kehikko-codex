@@ -28,7 +28,8 @@ import { emptyPrompt, type Prompt } from 'kehikot-agent-kit/page/input'
 import { Gauges } from './gauges.ts'
 import { contextOf, type Context } from './meter.ts'
 import { placeKey } from './place.ts'
-import { type SpaceStep } from './spaces.ts'
+import { placeSpace, type SpaceStep } from './spaces.ts'
+import { extrasItem, type Extra } from 'kehikot-agent-kit/serve/extras-item'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, lastPromptSaid, midTurn } from './cutoff.ts'
 import { StatusReader } from './status.ts'
 import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State, type Top } from './program.ts'
@@ -942,7 +943,7 @@ function rowPlace(entry: PlaceEntry | null): ActivityRow['place'] | undefined {
  *  - **`resumed:<session>`, finished**: the conversation was working when a restart cut it off,
  *    and was woken in the background and told so — until the person has it on screen, or a day.
  */
-export function recordRows(places: Places, projectPath: string, now: number): ActivityRow[] {
+export function recordRows(places: Places, projectPath: string, now: number, titles: ReadonlyMap<string, string> = new Map()): ActivityRow[] {
   const rows: ActivityRow[] = []
   for (const [id, entry] of Object.entries(places.sessions)) {
     if (entry.ignored) continue
@@ -992,6 +993,30 @@ export function recordRows(places: Places, projectPath: string, now: number): Ac
         project: projectPath,
       })
     }
+  }
+  /* A place that holds conversations besides its own, that will not leave by themselves (the agent kit's `extrasItem`). */
+  for (const [key, entry] of Object.entries(places.places)) {
+    const listed = entry.sessions.filter((id) => Object.hasOwn(places.sessions, id) && !places.sessions[id]!.ignored)
+    if (listed.length < 2) continue
+    const isRunId = (id: string) => Boolean(places.sessions[id]!.task && !places.sessions[id]!.kept)
+    const lastOf = (id: string) => {
+      const at = Date.parse(places.sessions[id]!.lastActive ?? places.sessions[id]!.added)
+      return Number.isFinite(at) ? at : null
+    }
+    /* What the place opens (`openStep`): its own, else the most recently active one a person put there. */
+    const opens = entry.own && listed.includes(entry.own) ? entry.own : [...listed].filter((id) => !isRunId(id)).sort((a, b) => (lastOf(b) ?? 0) - (lastOf(a) ?? 0))[0]
+    const extras: Extra[] = listed
+      .filter((id) => id !== opens)
+      .map((id) => {
+        const one = places.sessions[id]!
+        const doing = one.working || one.stated?.state === 'working' ? 'working' : one.stated?.state === 'needs-you' || one.decision ? 'needs-you' : null
+        return { id, title: saidName({ label: one.title || one.label || titles.get(id) || '', projectPath, id, started: Date.parse(one.added) }), lastActive: lastOf(id), doing, run: isRunId(id) } as Extra
+      })
+      .sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0))
+    const lasting = extras.filter((one) => !one.run).map((one) => Date.parse(places.sessions[one.id]!.added)).filter(Number.isFinite)
+    const words = placeSpace(entry).replace(/^space /, '')
+    const item = extrasItem({ key, place: { ...entry, kehikko: entry.kehikko?.key ? { key: entry.kehikko.key } : null }, name: entry.epic === null ? 'Root' : words.charAt(0).toUpperCase() + words.slice(1), extras, since: lasting.length ? Math.min(...lasting) : now, project: projectPath, now })
+    if (item) rows.push(item)
   }
   return rows
 }

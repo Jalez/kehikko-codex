@@ -36,6 +36,14 @@ framing it: a session belongs to a project, and only a host says which.
   off every place and stays off until a person connects it again: reopening it, its run going on, or
   Codex carrying it on under a new id does not put it back. `$kehikot-here off`, typed in it, does
   the same for a conversation no container has on screen.
+- **One conversation per space.** A space opens its **own** conversation, and never another (the agent kit's
+  `page/open-step`): not the one last open there, and never a run Root started in it. Runs are listed at their space
+  while they work and leave it by themselves once they end done and idle; their saved sessions are kept
+  (`record/runs`). When a space holds other conversations that will not leave by themselves, the module says so in the
+  Inbox — each by title, what it is doing and when it was last active — and a strip above the conversation lists them
+  with a **Delete** beside each. Delete asks once and names what is lost; it is refused while that conversation is
+  working or waiting for you, and for the space's own. Codex deletes no saved session from its command line, but
+  `codex archive <session>` archives one: Delete runs it, and says where the rollout file is now.
 - **Filed with no command.** A conversation started here is filed under its place the moment
   Codex has a record of it (its first prompt) and is that kehikko's own when the kehikko had none.
   That holds at any container size: in a box too small for a terminal the session is started behind
