@@ -8,6 +8,7 @@ import type { Duplex } from 'node:stream'
 
 import { WAITING, saidName } from './names.ts'
 import { CLOSED_ORPHANED, ORPHANED } from 'kehikot-agent-kit/serve/top'
+import type { PostingAsked } from 'kehikot-agent-kit/serve/posting'
 import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
 import { FactsPush } from 'kehikot-agent-kit/serve/facts-push'
 import { liveState } from 'kehikot-agent-kit/serve/live'
@@ -41,7 +42,7 @@ import { SPACE_RUN_YOURS, sessionFlags } from './settings.ts'
 import { extraFolders, folderFlags, refusedLine } from './folders.ts'
 import { configDirOf, doorArgs, freshToken, hostDoors, onStartingHost, withOwnDoor, hostPlace, type DoorsAsked, type HostPlace, type SessionDoor } from './doorConfig.ts'
 import { AGENT_ID, AGENT_TYPE, FOUND_MOST, isResearch, subagentTask, type Found, type Told } from './research.ts'
-import { context, guard, readTold, unguardedHook, type GuardAnswer, type HookAnswer, type Said, type Started } from './context.ts'
+import { CLEAR, type GuardNeeds, context, guard, readTold, unguardedHook, type GuardAnswer, type HookAnswer, type Said, type Started } from './context.ts'
 import type { PlacedGuard } from 'kehikot-module-protocol'
 import { ID } from './manifest.ts'
 import { stepRecorder } from './stepRecord.ts'
@@ -1095,6 +1096,8 @@ export interface RunsOptions {
   log?: (line: string) => void
   /** Asks the host for a session's doors (`hostDoors`); a test stands one in. */
   doors?: (asked: DoorsAsked) => Promise<SessionDoor[] | null>
+  /** Whether a command posts a text that names another project (a test's own); absent: the kit's check, asked of the host. */
+  posting?: GuardNeeds['posting']
   /** Asks the host for a session's doors and the modules on its kehikko (`hostPlace`), for what a session is told (context.ts); a test stands one in. */
   place?: (asked: DoorsAsked) => Promise<HostPlace | null>
   /** How a session's skills are fetched from the modules on its kehikko; a test stands one in. */
@@ -1169,7 +1172,7 @@ export class Runs {
   /** Where each token was started, what it was told, and what a host is answered about it (the kit's `run/tokens`). */
   private readonly tokens: Tokens<Run, Places, NamedPlace, Said, WorkFacts>
   /** The guards kept for each token's session (the kit's `Guards`). */
-  private readonly guards: Guards<Run, Places, PlacedGuard, GuardAnswer>
+  private readonly guards: Guards<Run, Places, PlacedGuard, GuardAnswer | typeof CLEAR>
   /** What would start differently now, and a restart on a person's press (the kit's `run/restarts`). */
   private readonly restarts: Restarts<Run, Places, SessionDoor, Active>
   /**
@@ -1413,22 +1416,23 @@ export class Runs {
   }
 
   /** What the kit's guards need of this module: where a token's guards are kept, and context.ts's `guard`. */
-  private guardsPort(): GuardsPort<Run, Places, PlacedGuard, GuardAnswer> {
+  private guardsPort(): GuardsPort<Run, Places, PlacedGuard, GuardAnswer | typeof CLEAR> {
     return {
       ...this.watchPort(),
       /* Written for any token; read back only for one this module gives out. */
       guardsFile: (token, to) => (to === 'read' && !PLACE_TOKEN.test(token) ? null : this.keptGuardsFile(token)),
       readGuards: (file) => readKeptGuards(file),
       writeGuards: (file, guards) => writeKeptGuards(file, guards),
-      guarded: (session, token, input, direct) =>
+      guarded: (session, token, input, direct, posting) =>
         guard(
-          { session, token, input, direct },
+          { session, token, input, direct, posting },
           {
             program: this.program,
             startedOf: (one) => this.startedOf(one),
             host: (asked) => (this.options.place ?? hostPlace)(asked),
             keptGuards: (one) => this.keptGuards(one),
             keepGuards: (one, guards) => this.keepGuards(one, guards),
+            ...(this.options.posting ? { posting: this.options.posting } : {}),
           },
         ),
       guardsWhat: 'command',
@@ -2090,8 +2094,8 @@ export class Runs {
    * becomes of one command under the guards of the modules placed on its kehikko (the kit's `guard`).
    * Null: run it as written — and so on any error.
    */
-  async guard(session: string, token: string | null, input: unknown, direct: boolean): Promise<GuardAnswer | null | 'unknown'> {
-    return this.guards.guard(session, token, input, direct)
+  async guard(session: string, token: string | null, input: unknown, direct: boolean, posting?: PostingAsked): Promise<GuardAnswer | typeof CLEAR | null | 'unknown'> {
+    return this.guards.guard(session, token, input, direct, posting)
   }
 
   /** Where what the conversation behind a token was last told is kept: beside its kit while it runs. */
