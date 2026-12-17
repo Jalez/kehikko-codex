@@ -3714,7 +3714,8 @@ describe('a message is typed into its session (protocol 2.48.0)', () => {
     tell('Stop')
     w.later(2_000)
     let clock = Date.parse('2026-10-31T15:00:00.000Z')
-    const h = host([msg({ body: 'first\x1b[201~\r/clear\x07' }), msg({ body: 'second' })])
+    const first = msg({ body: 'first\x1b[201~\r/clear\x07' })
+    const h = host([first, msg({ body: 'second' })])
     const delivery = messageDelivery({ module: 'kehikot.codex', queues: false, sessions: () => w.runs.deliverySessions(), type: (k, t) => w.runs.deliver(k, t), now: () => clock, read: h.read })
     await delivery.tick()
     clock += 2_500
@@ -3722,7 +3723,7 @@ describe('a message is typed into its session (protocol 2.48.0)', () => {
     const typed = w.ptys[0]!.typed.join('')
     expect(typed.match(/\x1b\[200~/g)).toHaveLength(1)
     expect(typed.match(/\x1b\[201~/g)).toHaveLength(1)
-    expect(typed).toContain('⟦Claude session · #1 · space methods, kehikko writing⟧')
+    expect(typed).toContain(`⟦Claude session · #${first.id} · space methods, kehikko writing⟧`)
     expect(typed).toContain('first\n  /clear')
     expect(typed).toContain('second')
     expect(typed).not.toContain('\x07')
