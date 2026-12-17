@@ -5,6 +5,14 @@ kehikko). The sibling of the Claude module (`kehikot.claude`): the same record, 
 and doors, with `program.ts` answering for Codex. README.md says what it does and why, and what
 Codex can and cannot do here.
 
+## Behaviour is tested end to end
+
+- What the module does is tested by end-to-end scenarios against the real module, and by the shared
+  conformance in `test/agent-conformance.test.ts`. There are no unit or integration tests: new behaviour
+  comes with its scenario.
+- `test/` holds only the conformance and its stand-in (`test/stand-in/codex`), the shared preload
+  (`test/setup.ts`), and checks of the checkout: rows, the agent kit's pin.
+
 ## The rules
 
 - **Nothing in `~/.codex` is written.** Everything a session is given is per run: `-c` overrides
@@ -22,13 +30,13 @@ Codex can and cannot do here.
   until it ends; a kehikko-bound skill is installed only while a conversation whose kehikko meets
   its needs holds it, and opens with a check of its place (`guarded`).
 - **A hook's trust is its hash** (`hookHash` in program.ts, Codex's `hook_hash`). Change a hook's
-  command or timeout and the hash follows; `test/tell.test.ts` runs the stand-in, which refuses a
-  hook whose hash does not match, as Codex does.
+  command or timeout and the hash follows; the stand-in (`test/stand-in/codex`) refuses a hook whose
+  hash does not match, as Codex does.
 - **Project data** lives only in `<project>/.kehikot/codex/` (`record.ts`, the protocol's
   `moduleDir`/`moduleFile`).
 - **Tests never reach the real machine**: `test/setup.ts` points HOME, `CODEX_HOME`, the registry
   and PATH at scratch. `test/stand-in/codex` (a Bun script) imitates the CLI as measured on 0.164.0.
-- **Never a browser on this Mac**; DOM tests use happy-dom.
+- **Never a browser on this Mac.**
 
 ## Releasing
 
