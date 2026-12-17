@@ -3883,12 +3883,14 @@ describe('at its prompt before any turn, as its terminal says it (verified again
     const { w, run } = await resumed({ tells: false })
     w.ptys[0]!.says(osc('working'))
     expect(w.runs.readiness(run)).toBe('Codex is working. Compact and Clear wait until it is back at its prompt.')
+    expect(w.runs.restartEnds()).toEqual({ sessions: 1, busy: 1 })
     w.later(1_000)
     w.ptys[0]!.says(osc('blocked:kind=permission'))
     expect(w.runs.readiness(run)).toBe('Codex is waiting for an answer on screen.')
     w.later(1_000)
     w.ptys[0]!.says(osc('done'))
     expect(w.runs.readiness(run)).toBeNull()
+    expect(w.runs.restartEnds()).toEqual({ sessions: 1, busy: 0 })
   })
 
   test('a line that starts no turn is said as nothing: at its prompt again once quiet a while; one that starts a turn is busy at once', async () => {
