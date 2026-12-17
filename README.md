@@ -382,12 +382,12 @@ not handed a request's headers:
 ## Checks
 
 ```bash
-bun test
+bun test            # the shared agent conformance against the real door, and the checks of the checkout
 bun run typecheck
 ```
 
-The tests give themselves a machine of their own (`test/setup.ts`): a scratch home,
-`CODEX_HOME`, registry and PATH.
+There are no unit or integration tests. The run gives itself a machine of its own (`test/setup.ts`): a
+scratch home, `CODEX_HOME`, registry and PATH.
 
 By hand, end to end in scratch with the real Codex CLI and a stand-in model API (no account):
 `HOST_DIR=<host worktree> CODEX_BIN=<folder with codex> bun dev/e2e/skills.ts` — the skills in
