@@ -40,6 +40,7 @@ rename its id. "Covered" means a scenario walks the use case, not that every wor
 - **UC-CODEX-17** An agent lists the places and conversations of a project, with their state and context, through the module's door.
 - **UC-CODEX-18** An agent says how its turn ended (done, research complete, needs a decision) and the person is told accordingly; a turn that said nothing is reminded once, not sent back.
 - **UC-CODEX-19** A space started for a step or a task opens its conversation with the brief, adds each turn to the step's record, and I can stop it.
+- **UC-CODEX-20** I place a module on the kehikko and the shell commands it guards (a test run, a build) are run through it or refused with its reason, in the conversation and its subagents; the skills of the modules there, and the ones I wrote for the kehikko, are in that conversation's `$` menu, and a conversation on another kehikko is not given them.
 
 ## Writing a test
 
