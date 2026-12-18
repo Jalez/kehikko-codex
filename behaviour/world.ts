@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -79,7 +80,9 @@ export class CodexWorld implements PlacesWorld {
   /** A new conversation's id, with its rollout where Codex keeps one: it has been spoken to. */
   private conversation(title: string): string {
     this.n += 1
-    const id = `${String(this.n).padStart(8, '0')}-0000-4000-8000-${'0'.repeat(11)}${this.n % 10}`
+    /* A fresh id each time: the module's runs live as long as the test process, so an id an earlier scenario used
+       would still name that scenario's run (and its title) here. */
+    const id = randomUUID()
     this.ids.set(title, id)
     const folder = join(sessionsRoot(), '2026', '12', '18')
     mkdirSync(folder, { recursive: true })
