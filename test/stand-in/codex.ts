@@ -3,6 +3,7 @@
  * record where Codex 0.164.0 keeps one, holds its lock file while it runs, and runs the hooks it
  * is given at the moments the real one was measured to (program.ts).
  *
+ *   archive <id>           moves a saved session's rollout to `$CODEX_HOME/archived_sessions`, as the real one; an unknown id fails.
  *   --help, features list     what `supports` reads. STANDIN_OLD=1: no `resume`; STANDIN_NOHOOKS=1: hooks off.
  *   [resume <id> [line] | <prompt>] [-c k=v]…   a session. A new one has no id until its first line, as the real one.
  *
@@ -26,7 +27,7 @@
  * ends it. Every line the QUESTION read is kept in `$CODEX_HOME/trust-heard`, so a test sees what was
  * typed into it.
  */
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, appendFileSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmSync, appendFileSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -49,6 +50,26 @@ if (argv[0] === '--help') {
 }
 if (argv[0] === 'features' && argv[1] === 'list') {
   out(`goals                                    stable             true\nhooks                                    stable             ${process.env.STANDIN_NOHOOKS ? 'false' : 'true'}\n`)
+  process.exit(0)
+}
+
+/* `codex archive <session>`: the saved session is moved aside, not deleted. No such session: it says so and fails. */
+if (argv[0] === 'archive') {
+  const root = join(process.env.CODEX_HOME || join(process.env.HOME ?? '/tmp', '.codex'), 'sessions')
+  let found: string | null = null
+  if (existsSync(root)) {
+    for (const y of readdirSync(root)) for (const m of readdirSync(join(root, y))) for (const d of readdirSync(join(root, y, m))) {
+      const name = readdirSync(join(root, y, m, d)).find((one) => one.endsWith(`-${argv[1]}.jsonl`))
+      if (name) found = join(root, y, m, d, name)
+    }
+  }
+  if (!found) {
+    process.stderr.write('Error: failed to archive session\n')
+    process.exit(1)
+  }
+  const aside = join(root, '..', 'archived_sessions')
+  mkdirSync(aside, { recursive: true })
+  renameSync(found, join(aside, found.slice(found.lastIndexOf('/') + 1)))
   process.exit(0)
 }
 
