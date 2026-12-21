@@ -1,234 +1,17 @@
-import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-
-import { CLI_TOOLS, WELL_KNOWN, isKehikkoBound, missingNeeds, moduleSkillsSchema, needSaid, skillPath, skillTextIssue, type EverywhereSkill, type KehikkoSkill, type ModuleSkill, type ProvidingManifest } from 'kehikot-module-protocol'
-import { askedHosts, launchSecretFile, originFor, preferred, registryDir } from 'kehikot-module-protocol/serve'
-import { writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
-
+import { WELL_KNOWN, isKehikkoBound, missingNeeds, moduleSkillsSchema, needSaid, skillPath, skillTextIssue, type EverywhereSkill, type KehikkoSkill, type ProvidingManifest } from 'kehikot-module-protocol'
+import { registryDir } from 'kehikot-module-protocol/serve'
 import { KEHIKKO_OWN, agentsSkillsDir, keep, othersInstalled, sweep, type Wanted } from './agentSkills.ts'
 import { configDirOf, type SessionDoor } from './doorConfig.ts'
 import { stableAddress } from './restarted.ts'
-import { ID, PREFERRED_PORT } from './manifest.ts'
+import { ID } from './manifest.ts'
 import { codexHome } from './program.ts'
 import { PLACE_TOKEN } from './record.ts'
-
-/**
- * The skills a Codex session started here is given, in Codex's own format.
- *
- * ## Codex's skills, as found (0.164.0, its docs and its source)
- *
- * A Codex skill is the same thing as a Claude Code one: a folder with a `SKILL.md` whose front
- * matter has `name` and `description` (the open agent skills format), optionally
- * `agents/openai.yaml` (`policy.allow_implicit_invocation: false` keeps the model from using it
- * unasked). Codex lists every skill it finds — name, description and the file's path — in a
- * `<skills_instructions>` block it gives the model, which opens the SKILL.md when the person names
- * the skill (`$name`) or the task matches. It finds them in `$CODEX_HOME/skills`, `~/.agents/skills`,
- * the project's `.agents/skills` up to its root, `/etc/codex/skills`, installed plugins and its own
- * bundled ones — and in no folder given for one process: there is no `--plugin-dir`, and
- * `skills.config` only turns a skill it already found on or off.
- *
- * ## So, installed where Codex reads them, and switched off where they do not belong
- *
- * Measured on 0.164.0 against a scratch `CODEX_HOME`: Codex lists a skill in its `$` menu, and runs
- * `$name`, only for a skill it found itself. So the skills a session is given are installed in
- * `~/.agents/skills` (agentSkills.ts), the user-wide folder that is not Codex's own configuration,
- * before the session starts, and held by it until it ends. `skills.config` from `-c` is ADDED to the
- * person's own entries (`[[skills.config]]` in their config.toml stays), and switches a skill off by
- * its path for that one process — a path not there yet included — so every Kehikot install a
- * session is not given is off in it (`disabled`, `disabledArgs`). Codex reads the list when the
- * session starts; a skill installed later does not appear in a running one.
- *
- * The session is still told its skills at its start (`skillsText`, said by context.ts through its
- * SessionStart hook): each as a `$name` it can call, and what was not installed and why.
- *
- * ## Which skills
- *
- * This module's own (`kehikot-here`), every skill of every module on the session's kehikko (those
- * whose door the host gave it), read at that module's origin, and the skills the host keeps for
- * every conversation (`everywhere`, protocol 2.23.0: Kehikot's own `kehikot-module` and every
- * module's, when the person's Settings say "Install every module's skills"). A kehikko-bound skill
- * (protocol 2.12.0, `needs`) only when every need is met by a module on the kehikko — judged on
- * their manifests (protocol 2.21.0), so a need for "a module that keeps an epic's steps" is met by
- * whichever does. A name a skill of the person's already has (`~/.agents/skills/<name>` without
- * Kehikot's marker, or `$CODEX_HOME/skills/<name>`) is not installed.
- *
- * ## The skills the person wrote for the kehikko
- *
- * The host hands them with the session's doors (protocol 2.53.0, `kehikkoSkills`), each a whole
- * SKILL.md in the open format Codex reads. They are taken first, so a name the person chose is
- * theirs and a module's skill by it is left out; written as the host gave them (no `forCodex`: the
- * person wrote them for any agent); and installed like a kehikko-bound skill, held by this session
- * (`KEHIKKO_OWN` in agentSkills.ts). The context does not list them among the modules' skills: the
- * notes say them under the kehikko's own heading, and which of them this session has (`kitHolds`).
- *
- * ## Written for Claude Code, given to Codex
- *
- * The modules' skills are written for Claude Code, which fills some things in when a skill loads
- * that Codex does not (`forCodex`): `${CLAUDE_SESSION_ID}` becomes `$CODEX_THREAD_ID`, which Codex
- * sets for every command it runs (measured); a `` !`command` `` line, which Claude Code runs
- * before the model reads the skill, becomes an instruction to run that command first — asking to
- * run it outside the sandbox, which blocks loopback (measured: `curl 127.0.0.1` fails inside it);
- * `$ARGUMENTS` is said to be what the person typed after the skill's name; `/name` is `$name`;
- * Claude Code's own front matter (`allowed-tools`, `argument-hint`, …) goes, and
- * `disable-model-invocation: true` becomes `allow_implicit_invocation: false`.
- */
-
-/** This module's own skill templates: `plugin/skills/<name>/SKILL.md`, with the origin filled in. */
-export const PLUGIN_DIR = join(import.meta.dirname, 'plugin')
-
-export const ORIGIN_SLOT = '{{origin}}'
-export const VERSION_SLOT = '{{version}}'
-/**
- * Where the host's launch key file goes (protocol 2.152.0, `launchSecretFile`): `$kehikot-here`'s curl
- * reads the key from it into its `Authorization` header (`--variable`/`--expand-header`), so a
- * conversation Kehikot did not start can still reach this module's doors, and the key is never in the
- * skill, in argv, or printed. The file is the host's, 0600; nothing here reads or copies it.
- */
-export const LAUNCH_KEY_SLOT = '{{launchKey}}'
-
-/** The launch key file of the host this module answers to: the one that started it, else the first it would ask. */
-export function launchKeyFile(env: Record<string, string | undefined> = process.env): string {
-  const file = launchSecretFile(askedHosts(env)[0], env)
-  /* The path sits in single quotes in the skill: one that holds a quote is left out (curl then says it cannot read it). */
-  return file && !file.includes("'") ? file : ''
-}
-
-interface Offered {
-  name: string
-  summary: string
-}
-
-const OFFERED: readonly Offered[] = [
-  {
-    name: 'kehikot-here',
-    summary: 'Type $kehikot-here in a Codex conversation to assign that conversation to the kehikko on screen in Kehikot.',
-  },
-]
-
-const LOOPBACK_ORIGIN = /^http:\/\/127\.0\.0\.1:\d{1,5}$/
-
-let served = originFor(preferred(PREFERRED_PORT))
-
-/** Say the origin this process is really on (`http://127.0.0.1:<port>`). Refuses anything else. */
-export function serveFrom(origin: string): void {
-  if (!LOOPBACK_ORIGIN.test(origin)) throw new Error(`not a loopback origin: ${JSON.stringify(origin)}`)
-  served = origin
-}
-
-export const servedOrigin = (): string => served
-
-export function skillTemplate(name: string): string | null {
-  if (!OFFERED.some((one) => one.name === name)) return null
-  return readFileSync(join(PLUGIN_DIR, 'skills', name, 'SKILL.md'), 'utf8')
-}
-
-const sha12 = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12)
-
-export function fill(template: string, origin: string, launchKey: string = launchKeyFile()): { text: string; version: string } {
-  const placed = template.replaceAll(ORIGIN_SLOT, origin).replaceAll(LAUNCH_KEY_SLOT, launchKey)
-  const version = sha12(placed)
-  return { text: placed.replaceAll(VERSION_SLOT, version), version }
-}
-
-export function skillText(name: string, origin = served): string | null {
-  const template = skillTemplate(name)
-  return template === null ? null : fill(template, origin).text
-}
-
-/**
- * This module's skills, with their versions: the manifest's `declares.skills` (doors.ts). Written
- * for Codex, and the manifest says this module installs them itself (`installsSkills`, protocol
- * 2.23.0), so a host shows them and installs none of them for Claude Code. A session started here
- * is given them; one started elsewhere has them when the host keeps them for every conversation.
- */
-export function skillDeclarations(origin = served): ModuleSkill[] {
-  return OFFERED.map((one) => ({ name: one.name, summary: one.summary, version: fill(skillTemplate(one.name)!, origin).version }))
-}
-
-export function skillAt(path: string): { name: string; text: string } | null {
-  for (const one of OFFERED) {
-    if (skillPath(one.name) !== path) continue
-    const text = skillText(one.name)
-    if (text === null || skillTextIssue(text, one.name)) return null
-    return { name: one.name, text }
-  }
-  return null
-}
-
-export const isSkillPath = (path: string): boolean => OFFERED.some((one) => skillPath(one.name) === path)
-
-/* ------------------------------------------------------------------------ *
- * A Claude Code skill, said for Codex
- * ------------------------------------------------------------------------ */
-
-/** What a skill is, once it is Codex's: its text, and what its list entry says. */
-export interface CodexSkill {
-  name: string
-  description: string
-  /** False when the skill is only for the person to run (`disable-model-invocation: true`). */
-  implicit: boolean
-  text: string
-}
-
-const FRONT = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/
-
-/** The front matter's simple `key: value` lines; a quoted value is unquoted. */
-function frontOf(text: string): { fields: Map<string, string>; body: string } {
-  const match = FRONT.exec(text)
-  const fields = new Map<string, string>()
-  if (!match) return { fields, body: text }
-  for (const raw of match[1]!.split(/\r?\n/)) {
-    const said = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(raw)
-    if (!said) continue
-    let value = said[2]!.trim()
-    if (value.startsWith('"') && value.endsWith('"') && value.length > 1) {
-      try {
-        value = JSON.parse(value) as string
-      } catch {
-        value = value.slice(1, -1)
-      }
-    } else if (value.startsWith("'") && value.endsWith("'") && value.length > 1) value = value.slice(1, -1).replaceAll("''", "'")
-    fields.set(said[1]!.toLowerCase(), value)
-  }
-  return { fields, body: text.slice(match[0].length) }
-}
-
-/** A YAML double-quoted scalar. */
-const yamlString = (text: string): string => JSON.stringify(text.replace(/[\r\n]+/g, ' '))
-
-const LOADED_COMMAND = /^!`([^`]+)`\s*$/gm
-
-/**
- * A skill written for Claude Code, as Codex is given it (see "Written for Claude Code, given to
- * Codex" above). Pure. A text that has none of Claude Code's own syntax is the same text with
- * Codex's front matter.
- */
-export function forCodex(text: string, name: string): CodexSkill {
-  const { fields, body } = frontOf(text)
-  const implicit = fields.get('disable-model-invocation')?.toLowerCase() !== 'true'
-  const own = (said: string) => said.replace(new RegExp(`(^|[\\s\`(“"'])/${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_-])`, 'g'), `$1$$${name}`)
-  const description = own(fields.get('description') ?? '').slice(0, 1000)
-  let said = own(body).replaceAll('${CLAUDE_SESSION_ID}', '$CODEX_THREAD_ID')
-  let commands = 0
-  said = said.replace(LOADED_COMMAND, (_line, command: string) => {
-    commands += 1
-    return [
-      `Run this command first, with your shell tool, before going on (Claude Code runs it when the skill loads; Codex does not). It talks to Kehikot on this computer, at 127.0.0.1, which the sandbox blocks, so ask to run it outside the sandbox (\`sandbox_permissions: "require_escalated"\`, justification: "Ask Kehikot on this computer"). What it prints is what stands here:`,
-      '',
-      '```sh',
-      command,
-      '```',
-    ].join('\n')
-  })
-  const notes: string[] = []
-  if (said.includes('$ARGUMENTS')) notes.push(`\`$ARGUMENTS\` below is whatever the person wrote after \`$${name}\` (nothing, when they wrote nothing). Put their words in its place, quoted for the shell, in any command you run from this skill.`)
-  if (commands) notes.push('A fenced command that says to run it first stands where Claude Code would have put its output: run it, then read on.')
-  if (!implicit) notes.push(`Only the person runs this skill, by typing \`$${name}\`. Never use it on your own.`)
-  const front = ['---', `name: ${name}`, `description: ${yamlString(description)}`, '---', ''].join('\n')
-  const note = notes.length ? `> For Codex: ${notes.join(' ')}\n\n` : ''
-  return { name, description, implicit, text: `${front}${note}${said.replace(/^\s*\n/, '')}` }
-}
+import { type CodexSkill, FRONT, forCodex, skillDeclarations, skillText } from './skillTemplates.ts'
+import { writeContextHook, writeUnguarded } from './skillHooks.ts'
+export { PLUGIN_DIR, ORIGIN_SLOT, VERSION_SLOT, LAUNCH_KEY_SLOT, launchKeyFile, serveFrom, servedOrigin, skillTemplate, fill, skillText, skillDeclarations, skillAt, isSkillPath, type CodexSkill, forCodex } from './skillTemplates.ts'
+export { CONTEXT_SCRIPT, TELL_SCRIPT, contextScriptIn, CONTEXT_EVENTS, GUARD_SCRIPT, guardScriptIn, GUARD_MATCHER, UNGUARDED_FILE, writeUnguarded, GUARD_TIMEOUT } from './skillHooks.ts'
 
 /* ------------------------------------------------------------------------ *
  * A session's skills, gathered and installed
@@ -372,6 +155,44 @@ interface Gathered {
 export async function sessionKit(doors: readonly SessionDoor[], options: GatherOptions = {}): Promise<Kit> {
   const log = options.log ?? (() => {})
   const agentsDir = options.agentsDir ?? agentsSkillsDir()
+  const { found, keptNames, unmet } = await gatherSkills(doors, options, log)
+  const base = configDirOf(options.base)
+  mkdirSync(base, { recursive: true, mode: 0o700 })
+  chmodSync(base, 0o700)
+  const dir = mkdtempSync(join(base, 'session-'))
+  chmodSync(dir, 0o700)
+
+  const wanted: Wanted[] = [...found].map(([name, one]) => ({
+    name,
+    module: one.module,
+    text: one.skill.text,
+    yaml: one.skill.implicit ? null : NOT_IMPLICIT,
+    bound: one.bound,
+    everywhere: one.everywhere,
+  }))
+  const done = keep(wanted, { root: agentsDir, personal: options.personal ?? personSkillDirs(), holder: { dir, pid: options.pid ?? process.pid }, everywhere: keptNames })
+  for (const line of done.said) log(`codex: ${line}`)
+  for (const name of done.taken) log(`codex: skill ${name} not installed — ${join(agentsDir, name)} (or another folder Codex reads) is a skill that is not Kehikot's`)
+  for (const name of done.busy) log(`codex: skill ${name} not installed — another conversation holds a different skill by that name; it is off in this one`)
+  const stateOf = (name: string): Listed['state'] | null => (done.callable.includes(name) ? 'callable' : done.edited.includes(name) ? 'edited' : done.taken.includes(name) ? 'taken' : null)
+  const skills: Listed[] = [...found].flatMap(([name, one]) => {
+    const state = stateOf(name)
+    return state ? [{ name, description: one.skill.description, implicit: one.skill.implicit, module: one.module, by: one.by, state }] : []
+  })
+  const given = new Set(skills.filter((one) => one.state !== 'taken').map((one) => one.name))
+  const disabled = [...new Set([...othersInstalled(given, agentsDir), ...unmet.filter((name) => !given.has(name)).map((name) => join(agentsDir, name, 'SKILL.md'))])].sort()
+
+  mkdirSync(join(dir, 'kehikot'), { mode: 0o700 })
+  writeFileSync(join(dir, 'kehikot', 'skills.json'), JSON.stringify(skills), { mode: 0o600 })
+  writeFileSync(join(dir, 'kehikot', 'pid'), String(options.pid ?? process.pid), { mode: 0o600 })
+  if (options.token && PLACE_TOKEN.test(options.token)) {
+    writeContextHook(dir, options.token, options.registration ?? join(registryDir(), `${ID}.json`), stableAddress(doors, ID))
+    if (options.unguarded) writeUnguarded(dir, options.unguarded)
+  }
+  return { dir, skills, disabled }
+}
+
+async function gatherSkills(doors: readonly SessionDoor[], options: GatherOptions, log: NonNullable<GatherOptions['log']>) {
   const found = new Map<string, Gathered>()
   const take = (name: string, one: Omit<Gathered, 'skill'> & { text: string; where?: string }) => {
     const had = found.get(name)
@@ -393,6 +214,47 @@ export async function sessionKit(doors: readonly SessionDoor[], options: GatherO
   }
   for (const one of skillDeclarations()) take(one.name, { text: skillText(one.name)!, module: ID, by: 'Codex', bound: false, everywhere: false })
 
+  const { gathered, nameOf, unmet } = await moduleSkills(doors, options, log)
+  const kept = new Set((options.everywhere ?? []).map((one) => `${one.module} ${one.name}`))
+  for (const list of gathered) {
+    for (const one of list) {
+      const bound = isKehikkoBound(one.skill)
+      const where = bound ? namesSaid([...new Set([...(one.skill.needs ?? []).filter((need) => need !== one.module).map((need) => needSaid(need, nameOf)), nameOf(one.module)])]) : undefined
+      take(one.skill.name, { text: one.text, module: one.module, by: nameOf(one.module), bound, everywhere: !bound && kept.has(`${one.module} ${one.skill.name}`), where })
+    }
+  }
+
+  /* The skills the host keeps for every conversation: this module's own from here, every other's from the origin the host names. */
+  const everywhere = options.everywhere ?? null
+  const texts = await Promise.all(
+    (everywhere ?? []).map(async (one) => {
+      if (one.module === ID) return { one, text: skillText(one.name) }
+      if (found.get(one.name)?.module === one.module) return { one, text: null }
+      if (!HERE_ORIGIN.test(one.origin)) {
+        log(`codex: skill ${one.name} from ${one.module} left out — ${one.origin} is not on this computer`)
+        return { one, text: null }
+      }
+      const got = await getText(one.origin, skillPath(one.name), options)
+      if (!got || got.status !== 200 || skillTextIssue(got.body, one.name)) {
+        log(`codex: skill ${one.name} from ${one.module}, kept for every conversation, could not be read at ${one.origin} — left as it is`)
+        return { one, text: null, unread: true }
+      }
+      return { one, text: got.body }
+    }),
+  )
+  for (const { one, text } of texts) {
+    const had = found.get(one.name)
+    if (text !== null) take(one.name, { text, module: one.module, by: one.module === 'kehikko' ? 'Kehikot' : nameOf(one.module), bound: false, everywhere: true })
+    else if (had?.module === one.module) had.everywhere = true
+  }
+  /* A kept skill whose text could not be read stays as it is: not taken off for a module that did not answer once. */
+  const keptNames = everywhere
+    ? new Set([...texts.filter((one) => one.text !== null || 'unread' in one || found.get(one.one.name)?.module === one.one.module).map((one) => one.one.name)])
+    : null
+  return { found, keptNames, unmet }
+}
+
+async function moduleSkills(doors: readonly SessionDoor[], options: GatherOptions, log: NonNullable<GatherOptions['log']>) {
   const origins = new Map<string, string>()
   for (const door of doors) {
     if (door.module === ID) continue
@@ -462,77 +324,7 @@ export async function sessionKit(doors: readonly SessionDoor[], options: GatherO
       })
     }).map((one) => one.catch(() => [])),
   )
-  const kept = new Set((options.everywhere ?? []).map((one) => `${one.module} ${one.name}`))
-  for (const list of gathered) {
-    for (const one of list) {
-      const bound = isKehikkoBound(one.skill)
-      const where = bound ? namesSaid([...new Set([...(one.skill.needs ?? []).filter((need) => need !== one.module).map((need) => needSaid(need, nameOf)), nameOf(one.module)])]) : undefined
-      take(one.skill.name, { text: one.text, module: one.module, by: nameOf(one.module), bound, everywhere: !bound && kept.has(`${one.module} ${one.skill.name}`), where })
-    }
-  }
-
-  /* The skills the host keeps for every conversation: this module's own from here, every other's from the origin the host names. */
-  const everywhere = options.everywhere ?? null
-  const texts = await Promise.all(
-    (everywhere ?? []).map(async (one) => {
-      if (one.module === ID) return { one, text: skillText(one.name) }
-      if (found.get(one.name)?.module === one.module) return { one, text: null }
-      if (!HERE_ORIGIN.test(one.origin)) {
-        log(`codex: skill ${one.name} from ${one.module} left out — ${one.origin} is not on this computer`)
-        return { one, text: null }
-      }
-      const got = await getText(one.origin, skillPath(one.name), options)
-      if (!got || got.status !== 200 || skillTextIssue(got.body, one.name)) {
-        log(`codex: skill ${one.name} from ${one.module}, kept for every conversation, could not be read at ${one.origin} — left as it is`)
-        return { one, text: null, unread: true }
-      }
-      return { one, text: got.body }
-    }),
-  )
-  for (const { one, text } of texts) {
-    const had = found.get(one.name)
-    if (text !== null) take(one.name, { text, module: one.module, by: one.module === 'kehikko' ? 'Kehikot' : nameOf(one.module), bound: false, everywhere: true })
-    else if (had?.module === one.module) had.everywhere = true
-  }
-  /* A kept skill whose text could not be read stays as it is: not taken off for a module that did not answer once. */
-  const keptNames = everywhere
-    ? new Set([...texts.filter((one) => one.text !== null || 'unread' in one || found.get(one.one.name)?.module === one.one.module).map((one) => one.one.name)])
-    : null
-
-  const base = configDirOf(options.base)
-  mkdirSync(base, { recursive: true, mode: 0o700 })
-  chmodSync(base, 0o700)
-  const dir = mkdtempSync(join(base, 'session-'))
-  chmodSync(dir, 0o700)
-
-  const wanted: Wanted[] = [...found].map(([name, one]) => ({
-    name,
-    module: one.module,
-    text: one.skill.text,
-    yaml: one.skill.implicit ? null : NOT_IMPLICIT,
-    bound: one.bound,
-    everywhere: one.everywhere,
-  }))
-  const done = keep(wanted, { root: agentsDir, personal: options.personal ?? personSkillDirs(), holder: { dir, pid: options.pid ?? process.pid }, everywhere: keptNames })
-  for (const line of done.said) log(`codex: ${line}`)
-  for (const name of done.taken) log(`codex: skill ${name} not installed — ${join(agentsDir, name)} (or another folder Codex reads) is a skill that is not Kehikot's`)
-  for (const name of done.busy) log(`codex: skill ${name} not installed — another conversation holds a different skill by that name; it is off in this one`)
-  const stateOf = (name: string): Listed['state'] | null => (done.callable.includes(name) ? 'callable' : done.edited.includes(name) ? 'edited' : done.taken.includes(name) ? 'taken' : null)
-  const skills: Listed[] = [...found].flatMap(([name, one]) => {
-    const state = stateOf(name)
-    return state ? [{ name, description: one.skill.description, implicit: one.skill.implicit, module: one.module, by: one.by, state }] : []
-  })
-  const given = new Set(skills.filter((one) => one.state !== 'taken').map((one) => one.name))
-  const disabled = [...new Set([...othersInstalled(given, agentsDir), ...unmet.filter((name) => !given.has(name)).map((name) => join(agentsDir, name, 'SKILL.md'))])].sort()
-
-  mkdirSync(join(dir, 'kehikot'), { mode: 0o700 })
-  writeFileSync(join(dir, 'kehikot', 'skills.json'), JSON.stringify(skills), { mode: 0o600 })
-  writeFileSync(join(dir, 'kehikot', 'pid'), String(options.pid ?? process.pid), { mode: 0o600 })
-  if (options.token && PLACE_TOKEN.test(options.token)) {
-    writeContextHook(dir, options.token, options.registration ?? join(registryDir(), `${ID}.json`), stableAddress(doors, ID))
-    if (options.unguarded) writeUnguarded(dir, options.unguarded)
-  }
-  return { dir, skills, disabled }
+  return { gathered, nameOf, unmet }
 }
 
 /** "Review", "Review and Factory", "Browser, Review and Factory". */
@@ -597,82 +389,6 @@ export function skillsText(listed: readonly Listed[]): string | null {
     ...lines,
     ...(taken.length ? [`Not installed, because a skill of the person's own already has the name (\`$name\` runs theirs): ${taken.map((one) => `\`$${one.name}\`${by(one)}`).join(', ')}.`] : []),
   ].join('\n')
-}
-
-/** The script a session's context hook runs, copied into its folder (see `context.sh`). */
-export const CONTEXT_SCRIPT = join(import.meta.dirname, 'context.sh')
-
-/** The script a session's state hooks run (see `tell.sh`): this module's own copy, which a session reaches by its full path. */
-export const TELL_SCRIPT = join(import.meta.dirname, 'tell.sh')
-
-/** Where a session's context hook is in its folder. */
-export const contextScriptIn = (dir: string): string => join(dir, 'context.sh')
-
-/** The events a session is told of its place at: its start (any kind), each prompt, each subagent's start (protocol 2.61.0), and between its tool calls (#558). */
-export const CONTEXT_EVENTS = ['SessionStart', 'UserPromptSubmit', 'SubagentStart', 'PostToolUse'] as const
-
-/** The script a session's shell commands are held to the placed modules' guards by (see `guard.sh`, guards.ts), copied into its folder. */
-export const GUARD_SCRIPT = join(import.meta.dirname, 'guard.sh')
-
-/** Where a session's guard hook is in its folder. */
-export const guardScriptIn = (dir: string): string => join(dir, 'guard.sh')
-
-/**
- * The tools the guard hook runs before: every Codex tool the protocol's table says a guard kind holds
- * (`CLI_TOOLS.codex`: its shell tools, which it names `Bash` to a hook, and `apply_patch`, at protocol
- * 2.80.0). A tool the table gains later is hooked on the next protocol pin.
- */
-export const GUARD_MATCHER = `^(${Object.keys(CLI_TOOLS.codex).join('|')})$`
-
-/** Where a session's folder keeps what `guard.sh` prints when Kehikot does not answer. */
-export const UNGUARDED_FILE = join('kehikot', 'unguarded')
-
-/** How that line is written: to a temporary file and renamed, as a hook may be reading it; not at all when it says the same (`writeWhenChanged`). */
-const UNGUARDED_FILES: TextFiles = {
-  read: (file) => {
-    try {
-      return readFileSync(file, 'utf8')
-    } catch {
-      return null
-    }
-  },
-  write: (file, text) => {
-    const temporary = `${file}.${process.pid}.tmp`
-    writeFileSync(temporary, text, { mode: 0o600 })
-    renameSync(temporary, file)
-  },
-}
-
-/**
- * Write what `guard.sh` prints when Kehikot does not answer into a session's folder, 0600, beside its
- * token — at its start and again whenever the work queue the host names changes. A folder without
- * its `kehikot/` is not a session's and is left alone. Never throws: false says it was not written.
- */
-export function writeUnguarded(dir: string, line: string): boolean {
-  try {
-    writeWhenChanged(UNGUARDED_FILES, join(dir, UNGUARDED_FILE), line)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * How long Codex lets `guard.sh` run, in seconds: it waits up to 20 for Kehikot to come back from a
- * restart before letting a command through unguarded (see guard.sh), and a hook that runs out of
- * time lets the tool run — the very thing the wait is for. Part of the hook's trusted hash.
- */
-export const GUARD_TIMEOUT = 30
-
-function writeContextHook(dir: string, token: string, registration: string, stable: string | null): void {
-  writeFileSync(join(dir, 'context.sh'), readFileSync(CONTEXT_SCRIPT), { mode: 0o700 })
-  writeFileSync(join(dir, 'guard.sh'), readFileSync(GUARD_SCRIPT), { mode: 0o700 })
-  writeFileSync(join(dir, 'kehikot', 'token'), token, { mode: 0o600 })
-  writeFileSync(join(dir, 'kehikot', 'origin'), served, { mode: 0o600 })
-  writeFileSync(join(dir, 'kehikot', 'registration'), registration, { mode: 0o600 })
-  /* Kehikot's stable address for this module (restarted.ts): asked first by the hooks, so a module that came back on another port is found through the host. */
-  if (stable) writeFileSync(join(dir, 'kehikot', 'stable'), stable, { mode: 0o600 })
-  else rmSync(join(dir, 'kehikot', 'stable'), { force: true })
 }
 
 /**
