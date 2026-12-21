@@ -133,6 +133,42 @@ export function footerItems(state: FooterState): FooterItemInput[] {
     items.push({ kind: 'run', id: FOOT.COMPACT, label: 'Compact', icon: 'refresh', align: 'end', tooltip: tip(COMPACT_MEANS), disabled: ready ? clip(`Compact waits: ${ready}`, LIMITS.REASON) : null })
     items.push({ kind: 'run', id: FOOT.CLEAR, label: 'Clear', icon: 'x', align: 'end', confirm: true, tooltip: tip(CLEAR_MEANS), disabled: ready ? clip(`Clear waits: ${ready}`, LIMITS.REASON) : null })
   }
+  appendRestartOptions(items, state)
+  if (state.ended) {
+    const why = state.ended.why || 'The session ended.'
+    items.push({ kind: 'text', id: 'ended', text: said(why), tooltip: tip(why) })
+    if (state.ended.fresh) items.push({ kind: 'run', id: FOOT.START_NEW, label: 'Start a new conversation', icon: 'play', align: 'end' })
+    else items.push({ kind: 'run', id: FOOT.RESUME, label: 'Resume', icon: 'play', align: 'end' })
+  }
+  if (state.installFailed) {
+    const words = state.installFailed.failed || 'The install did not finish.'
+    items.push({ kind: 'text', id: 'install-failed', text: said(words), level: 'critical', tooltip: tip(words) })
+    items.push({ kind: 'toggle', id: FOOT.INSTALL_LOG, label: 'See the log', checked: state.installFailed.log, actsOn: 'install-failed', align: 'end', optional: true, tooltip: 'Shows what the installer printed.' })
+    items.push({ kind: 'run', id: FOOT.TRY_AGAIN, label: 'Try again', icon: 'refresh', align: 'end' })
+  }
+  if (state.disconnected) {
+    items.push({ kind: 'text', id: 'disconnected', text: said(state.disconnected), tooltip: tip(state.disconnected) })
+    items.push({ kind: 'run', id: FOOT.DISMISS_DISCONNECTED, label: 'Dismiss', icon: 'x', align: 'end' })
+  }
+  if (state.unconnected) {
+    const words = state.unconnected.started ? STARTED_HERE : NONE_CONNECTED
+    items.push({ kind: 'text', id: 'unconnected', text: said(words), tooltip: tip(words) })
+    if (state.unconnected.copy) {
+      const { copied } = state.unconnected
+      items.push({
+        kind: 'run',
+        id: FOOT.COPY_HERE,
+        label: copied === 'yes' ? 'Copied' : `Copy ${HERE_COMMAND}`,
+        align: 'end',
+        copy: { plain: HERE_COMMAND },
+        tooltip: copied === 'failed' ? `Could not copy: select ${HERE_COMMAND} and copy it` : `Copy ${HERE_COMMAND}, to type in the conversation you want here`,
+      })
+    }
+  }
+  return items
+}
+
+function appendRestartOptions(items: FooterItemInput[], state: FooterState) {
   if (state.moved) {
     const { to, notMoved, working, canRestart } = state.moved
     const words = `This folder was renamed to ${to}. Codex still uses the old path; restart in the new folder when it's idle.${notMoved ? ` ${notMoved}` : ''}`
@@ -177,36 +213,4 @@ export function footerItems(state: FooterState): FooterItemInput[] {
       })
     }
   }
-  if (state.ended) {
-    const why = state.ended.why || 'The session ended.'
-    items.push({ kind: 'text', id: 'ended', text: said(why), tooltip: tip(why) })
-    if (state.ended.fresh) items.push({ kind: 'run', id: FOOT.START_NEW, label: 'Start a new conversation', icon: 'play', align: 'end' })
-    else items.push({ kind: 'run', id: FOOT.RESUME, label: 'Resume', icon: 'play', align: 'end' })
-  }
-  if (state.installFailed) {
-    const words = state.installFailed.failed || 'The install did not finish.'
-    items.push({ kind: 'text', id: 'install-failed', text: said(words), level: 'critical', tooltip: tip(words) })
-    items.push({ kind: 'toggle', id: FOOT.INSTALL_LOG, label: 'See the log', checked: state.installFailed.log, actsOn: 'install-failed', align: 'end', optional: true, tooltip: 'Shows what the installer printed.' })
-    items.push({ kind: 'run', id: FOOT.TRY_AGAIN, label: 'Try again', icon: 'refresh', align: 'end' })
-  }
-  if (state.disconnected) {
-    items.push({ kind: 'text', id: 'disconnected', text: said(state.disconnected), tooltip: tip(state.disconnected) })
-    items.push({ kind: 'run', id: FOOT.DISMISS_DISCONNECTED, label: 'Dismiss', icon: 'x', align: 'end' })
-  }
-  if (state.unconnected) {
-    const words = state.unconnected.started ? STARTED_HERE : NONE_CONNECTED
-    items.push({ kind: 'text', id: 'unconnected', text: said(words), tooltip: tip(words) })
-    if (state.unconnected.copy) {
-      const { copied } = state.unconnected
-      items.push({
-        kind: 'run',
-        id: FOOT.COPY_HERE,
-        label: copied === 'yes' ? 'Copied' : `Copy ${HERE_COMMAND}`,
-        align: 'end',
-        copy: { plain: HERE_COMMAND },
-        tooltip: copied === 'failed' ? `Could not copy: select ${HERE_COMMAND} and copy it` : `Copy ${HERE_COMMAND}, to type in the conversation you want here`,
-      })
-    }
-  }
-  return items
 }
