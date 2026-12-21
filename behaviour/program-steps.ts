@@ -24,8 +24,7 @@ export class ProgramWorld {
   }
 }
 
-export const programSteps = defineSteps<ProgramWorld>(step => {
-
+const launchSteps = defineSteps<ProgramWorld>(step => {
   // Start and resume the selected conversation
   step("a new Codex conversation", w => {
     w.id = PROGRAM.newId()
@@ -96,7 +95,9 @@ export const programSteps = defineSteps<ProgramWorld>(step => {
   step("the brief is delivered as task text", w => {
     expect(w.args).toEqual(['Task: --help'])
   })
+})
 
+const menuSteps = defineSteps<ProgramWorld>(step => {
   // Choose another conversation and control context
   step("the introduction is open beside a build conversation", w => {
     w.controls = rows[0]!
@@ -141,7 +142,9 @@ export const programSteps = defineSteps<ProgramWorld>(step => {
   step("the footer offers install-log and try-again", w => {
     expect(w.args).toEqual(expect.arrayContaining(["install-log", "try-again"]))
   })
+})
 
+const sessionSteps = defineSteps<ProgramWorld>(step => {
   step("the rollout ends during work", w => {
     w.text = JSON.stringify({ type: 'event_msg', payload: { type: 'task_started' } })
   })
@@ -186,6 +189,8 @@ export const programSteps = defineSteps<ProgramWorld>(step => {
     expect(w.args).toContain('approval_policy="on-request"')
   })
 })
+
+export const programSteps = [...launchSteps, ...menuSteps, ...sessionSteps]
 
 const auth = { epic: 'auth', parts: [], kehikko: { key: 'k1a2b3c4' }, kehikkoName: 'Development' }
 
