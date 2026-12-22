@@ -54,6 +54,10 @@ async function parent(w: CodexWorld) {
   let reads = 0
   let durable = true
   let reject = false
+  let working = false
+  let refuseClaim = false
+  let previews = 0
+  let claimsAttempted = 0
   const outcomes: string[] = []
   const claim = '12345678-0000-4000-8000-000000000001'
   const read = (token: string) => ({
@@ -67,10 +71,16 @@ async function parent(w: CodexWorld) {
     if (durable && params.delivery) {
       const { action, ids } = params.delivery
       const delivery = { supported: true }
-      if (action === 'preview') return { ok: true, data: { ...data, messages: data.unread ? data.messages : [], delivery } }
+      if (action === 'preview') {
+        if (params.token === live.token) previews++
+        if (working) return { ok: true, data: { ...data, messages: [], unread: 0, delivery } }
+        return { ok: true, data: { ...data, messages: data.unread ? data.messages : [], delivery } }
+      }
       if (action === 'claim') {
         if (params.token !== live.token) workerReads++
         if (!data.unread || ids?.join(',') !== '1,2') throw new Error('ineligible claim')
+        claimsAttempted++
+        if (refuseClaim) return { ok: true, data: { ...data, messages: [], unread: 0, delivery } }
         filteredClaim = params.delivery.filtered
         reads++
         if (reject) signal('PermissionRequest')
@@ -115,7 +125,40 @@ async function parent(w: CodexWorld) {
     expect(logs.join(' ')).not.toContain('Who coordinates?')
     expect(logs.join(' ')).not.toContain('UserPromptSubmit')
   }
+  async function becomeIdle(refuse: boolean) {
+    signal('UserPromptSubmit')
+    working = true
+    await loop.tick([session])
+    expect(previews).toBe(1)
+    expect(claimsAttempted).toBe(0)
+    expect(writes).toHaveLength(0)
+    logs.length = 0
+    time += 3000
+    signal('Stop')
+    working = false
+    refuseClaim = refuse
+    await loop.look()
+    expect(previews).toBe(2)
+    expect(writes).toHaveLength(0)
+    time += 3000
+    await loop.look()
+    expect(claimsAttempted).toBe(1)
+  }
   return {
+    becomeIdle,
+    async refused() {
+      await loop.look()
+      expect(claimsAttempted).toBe(1)
+      expect(previews).toBe(2)
+      expect(writes).toHaveLength(0)
+      expect(outcomes).toEqual([])
+      refuseClaim = false
+      time += 60_000
+      await loop.look()
+      expect(claimsAttempted).toBe(2)
+      expect(outcomes).toEqual(['submitted'])
+      expect(writes.slice(1)).toEqual(['\r'])
+    },
     async beyondPage() {
       // Exercise the long-asleep selection against a ready terminal without starting a process.
       const token = live.token!
@@ -240,6 +283,9 @@ export const deliverySteps = defineSteps<CodexWorld>(step => {
   const cases = new WeakMap<CodexWorld, Awaited<ReturnType<typeof parent>>>()
   step('an idle parent and a sibling waiting for permission', async w => { cases.set(w, await parent(w)) })
   step('only the direct answer after a full page of notices is submitted once', w => cases.get(w)!.beyondPage())
+  step('the parent becomes idle after a suppressed preview', w => cases.get(w)!.becomeIdle(false))
+  step('the host refuses the first claim after the parent becomes idle', w => cases.get(w)!.becomeIdle(true))
+  step('the session waits for a successful claim before submitting', w => cases.get(w)!.refused())
   step('two coordinators write and the knock is lost', w => cases.get(w)!.lost())
   step('the safety check and duplicate knocks submit one batch', w => cases.get(w)!.submitted())
   step('a permission prompt interrupts delivery', w => cases.get(w)!.interrupt('permission'))

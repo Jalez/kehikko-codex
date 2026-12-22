@@ -70,3 +70,15 @@ Feature: Deliver messages to an idle Codex parent
   Scenario: An outstanding question narrows the preview across pages
     Given an idle parent and a sibling waiting for permission
     Then only the direct answer after a full page of notices is submitted once
+
+  @UC-CODEX-7
+  Scenario: Working temporarily prevents delivery
+    Given an idle parent and a sibling waiting for permission
+    When the parent becomes idle after a suppressed preview
+    Then the safety check and duplicate knocks submit one batch
+
+  @UC-CODEX-7
+  Scenario: A fresh preview does not authorize submission
+    Given an idle parent and a sibling waiting for permission
+    When the host refuses the first claim after the parent becomes idle
+    Then the session waits for a successful claim before submitting
