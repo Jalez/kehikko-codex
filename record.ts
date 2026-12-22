@@ -81,35 +81,38 @@ export function rekey(
 }
 
 /**
- * A conversation that Codex carried on under a new id: wherever `from`
- * is listed, `to` takes its place — in the same position, and as the place's
- * current one where `from` was. `from` was a step behind the conversation and
- * opening it again would start another copy of an old point in it, so it is
- * not kept beside `to`. Its entry in `sessions` stays, as every entry does.
+ * Repair an old subagent id to the top-level transcript confirmed by Codex.
+ * Recheck ownership in the write itself, after the asynchronous transcript lookup.
+ * A terminal switching to another chat is never evidence of this relationship.
  */
-export function follow(projectPath: string | null | undefined, from: string, to: string, about: { label?: string; lastActive?: number } = {}): Result<Places> {
+export function follow(projectPath: string | null | undefined, from: string, to: string, about: { label?: string; lastActive?: number; expectedHome?: string | null } = {}): Result<Places> {
   if (from === to) return readPlaces(projectPath)
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  if (!Object.values(read.value.places).some((entry) => entry.sessions.includes(from))) {
-    /* Disconnected: listed nowhere, and the conversation goes on disconnected under `to`. */
-    return isDetached(read.value, from) ? stayDetached(projectPath, from, to) : read
-  }
   return change(projectPath, (places) => {
-    let moved = false
-    for (const entry of Object.values(places.places)) {
+    const home = homeOf(places, from)
+    const was = places.sessions[from]
+    const target = places.sessions[to]
+    if (!home || (about.expectedHome !== undefined && home !== about.expectedHome)
+      || unavailable(places, from) || places.starting?.[home]
+      || listedAt(places, to).length || target?.home || target?.detached || target?.ignored || target?.cleared
+      || (target?.token && target.token !== was?.token)) throw new AttachmentConflict()
+
+    for (const [key, entry] of Object.entries(places.places)) {
       if (!entry.sessions.includes(from)) continue
-      moved = true
-      entry.sessions = [...new Set(entry.sessions.map((one) => (one === from ? to : one)))]
-      if (entry.current === from) entry.current = to
-      if (entry.own === from) entry.own = to
+      if (key === home) {
+        entry.sessions = entry.sessions.map(id => id === from ? to : id)
+        if (entry.current === from) entry.current = to
+        if (entry.own === from) entry.own = to
+      } else {
+        entry.sessions = entry.sessions.filter(id => id !== from)
+        if (entry.current === from) delete entry.current
+        if (entry.own === from) delete entry.own
+      }
     }
-    if (!moved) return false
-    const was = Object.hasOwn(places.sessions, from) ? places.sessions[from] : undefined
     describe(places, to, { label: about.label || was?.label, lastActive: about.lastActive })
     /* The conversation goes on under `to`: where it belongs and its token go with it. */
     const now = places.sessions[to]!
-    if (was?.home && !now.home) now.home = was.home
+    now.home = home
+    if (was?.kept) now.kept = true
     if (was?.token && !now.token) now.token = was.token
     if (was?.step && !now.step) now.step = was.step
     /* A copy of a conversation that only read still only reads (protocol 2.126.0). */
@@ -127,51 +130,13 @@ export function follow(projectPath: string | null | undefined, from: string, to:
       delete was.decision
       delete was.decisions
     }
-    /* One token, one conversation: the step behind it gives it up. */
-    if (was?.token && now.token === was.token) delete was.token
-  })
-}
-
-/**
- * A disconnected conversation that goes on under a new id (carried on, `/clear`, `/resume`) stays
- * disconnected: `to` is marked as `from` was, unless somebody already said where `to` belongs.
- * Nothing is written when `from` is not disconnected.
- */
-export function stayDetached(projectPath: string | null | undefined, from: string, to: string): Result<Places> {
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  if (from === to || !isDetached(read.value, from)) return read
-  const had = Object.hasOwn(read.value.sessions, to) ? read.value.sessions[to] : undefined
-  if (had?.home || had?.detached) return read
-  return change(projectPath, (places) => {
-    const was = places.sessions[from]!
-    describe(places, to, { label: was.label })
-    places.sessions[to]!.detached = was.detached
-    if (was.token && !places.sessions[to]!.token) {
-      places.sessions[to]!.token = was.token
-      delete was.token
-    }
-  })
-}
-
-/**
- * The token goes with the process: a conversation switched to under a running one (`/clear`, `/resume` of
- * another) takes the token of the one it left, unless it has its own, so the place a token names after the
- * run ends is the conversation it ran last — the one its Inbox items named. One token, one conversation:
- * `from` gives it up. Carried on (`follow`) and disconnected (`stayDetached`) hand it over the same way.
- * Nothing is written when there is nothing to hand.
- */
-export function passToken(projectPath: string | null | undefined, from: string, to: string): Result<Places> {
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  const sessions = read.value.sessions
-  const was = Object.hasOwn(sessions, from) ? sessions[from] : undefined
-  const now = Object.hasOwn(sessions, to) ? sessions[to] : undefined
-  if (from === to || !was?.token || !now || now.token) return read
-  return change(projectPath, (places) => {
-    places.sessions[to]!.token = places.sessions[from]!.token
-    delete places.sessions[from]!.token
-  })
+    // Retire the obsolete id so a delayed hook cannot file it again.
+    if (!was) describe(places, from, {})
+    const retired = places.sessions[from]!
+    delete retired.home
+    delete retired.token
+    retired.detached = new Date().toISOString()
+  }, true)
 }
 
 /* ------------------------------------------------------------------------ *
@@ -310,7 +275,10 @@ export function born(
   about: BornAbout = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, places => belong.born(places, place, id, token, about, now), true)
+  return change(projectPath, places => {
+    if (isDetached(places, id)) return false
+    belong.born(places, place, id, token, about, now)
+  }, true)
 }
 
 /**

@@ -7,8 +7,8 @@ import { answer } from '../doors.ts'
 import { freshToken } from '../doorConfig.ts'
 import { Runs, TICKET, headless, placeEntryFor } from '../live.ts'
 import { placeKey } from '../place.ts'
-import { PROGRAM, learnSession } from '../program.ts'
-import { assign, attach, born, flushRecord, homeOf, isDetached, readPlaces } from '../record.ts'
+import { PROGRAM, learnSession, recordFile } from '../program.ts'
+import { assign, attach, born, follow, flushRecord, homeOf, isDetached, readPlaces } from '../record.ts'
 import { change } from '../recordStorage.ts'
 
 const root = { epic: null, parts: [], kehikko: { key: 'k1a2b3c4' } }
@@ -239,5 +239,97 @@ test('failure to commit the real id withholds routing until a successful retry',
     await runs.settle(live)
     expect(runs.placeOf(live.token!, world.project)?.conversation).toBe(actual)
     expect(runs.deliverySessions().some(row => row.key === actual)).toBe(true)
+  } finally { flushRecord(); await world.end() }
+})
+
+async function legacyThread(world: CodexWorld, parent: string) {
+  const thread = world.conversation('Legacy thread')
+  const file = (await recordFile(world.project, thread))!
+  const [first, ...rest] = readFileSync(file, 'utf8').split('\n')
+  const meta = JSON.parse(first!)
+  Object.assign(meta.payload, { session_id: parent, parent_thread_id: parent, thread_source: 'subagent' })
+  writeFileSync(file, [JSON.stringify(meta), ...rest].join('\n'))
+  return thread
+}
+
+test('thread repair commits one home, token and decision before returning, and rejects stale replay', async () => {
+  const world = new CodexWorld()
+  try {
+    const path = world.project
+    const parent = world.conversation('Parent')
+    const thread = await legacyThread(world, parent)
+    const token = freshToken()
+    expect(born(path, root, thread, token).ok).toBe(true)
+    const decision = { id: randomUUID(), at: Date.now(), text: 'Which branch?', choices: [] }
+    change(path, places => { places.sessions[thread]!.decisions = [decision] })
+    flushRecord()
+    expect(follow(path, thread, parent).ok).toBe(true)
+    const disk = JSON.parse(readFileSync(join(path, '.kehikot', 'codex', 'places.json'), 'utf8'))
+    expect(disk.sessions[thread].home).toBeUndefined()
+    expect(disk.sessions[thread].token).toBeUndefined()
+    expect(disk.sessions[thread].decisions).toBeUndefined()
+    expect(disk.sessions[parent]).toMatchObject({ home: placeKey(root), token, decisions: [decision] })
+    expect(disk.places[placeKey(root)]).toMatchObject({ sessions: [parent], own: parent, current: parent })
+    expect(follow(path, thread, world.conversation('Stale')).ok).toBe(false)
+    expect(adapter(world).runs.placeOf(token, path)?.conversation).toBe(parent)
+  } finally { flushRecord(); await world.end() }
+})
+
+test('repair refuses cross-space parents, ambiguous targets and failed writes before opening a terminal', async () => {
+  const world = new CodexWorld()
+  try {
+    const path = world.project
+    const parent = world.conversation('Parent')
+    const thread = await legacyThread(world, parent)
+    const token = freshToken()
+    const auth = { ...root, epic: 'auth' }
+    expect(born(path, root, thread, token).ok).toBe(true)
+    const { runs, commands, open } = adapter(world)
+    const file = join(path, '.kehikot', 'codex', 'places.json')
+    const blocker = `${file}.${process.pid}.tmp`
+    mkdirSync(blocker)
+    expect(await open()).toHaveProperty('code')
+    expect(commands).toHaveLength(0)
+    renameSync(blocker, blocker + '.aside')
+    expect(born(path, auth, parent, null).ok).toBe(true)
+    const before = readFileSync(file, 'utf8')
+    expect(await open()).toHaveProperty('code')
+    expect(commands).toHaveLength(0)
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    expect(runs.placeOf(token, path)?.conversation).toBe(thread)
+    const other = world.conversation('Legacy')
+    change(path, places => {
+      places.places[placeKey(root)]!.sessions.push(other)
+      places.places[placeKey(auth)]!.sessions.push(other)
+    })
+    expect(follow(path, thread, other).ok).toBe(false)
+  } finally { flushRecord(); await world.end() }
+})
+
+test('switching a terminal to a different real conversation cannot transfer a token or a place', async () => {
+  const world = new CodexWorld()
+  try {
+    const path = world.project
+    const a = world.conversation('Original')
+    const b = world.conversation('Other space')
+    const token = freshToken()
+    const auth = { ...root, epic: 'auth' }
+    expect(born(path, root, a, token).ok).toBe(true)
+    expect(born(path, auth, b, null).ok).toBe(true)
+    const { runs, open } = adapter(world)
+    const run = await open()
+    if ('code' in run) throw new Error(run.why)
+    await runs.context('SessionStart', b, token)
+    expect(run.settled).toBe(b)
+    expect(runs.placeOf(token, path)).toBeNull()
+    expect(runs.deliverySessions().some(row => row.key === b)).toBe(false)
+    expect(await open()).toHaveProperty('code')
+    const read = readPlaces(path)
+    if (!read.ok) throw new Error(read.error)
+    expect(read.value.sessions[a]?.token).toBe(token)
+    expect(read.value.sessions[b]?.token).toBeUndefined()
+    expect(homeOf(read.value, a)).toBe(placeKey(root))
+    expect(homeOf(read.value, b)).toBe(placeKey(auth))
+    expect(adapter(world).runs.placeOf(token, path)?.conversation).toBe(a)
   } finally { flushRecord(); await world.end() }
 })

@@ -38,7 +38,7 @@ import { extrasItem, type Extra } from 'kehikot-agent-kit/serve/extras-item'
 import { cutOffs, cutOffWords, lastPrompt, lastPromptSaid, midTurn } from './cutoff.ts'
 import { StatusReader } from './status.ts'
 import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State, type Top } from './program.ts'
-import { PLACE_TOKEN, reserveStart, releaseStart, unavailable, recordedFolder, assign, attach, born, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
+import { PLACE_TOKEN, reserveStart, releaseStart, unavailable, recordedFolder, assign, attach, born, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
@@ -526,6 +526,8 @@ export interface Run {
   id: string
   /** The id the program recorded it under, once it has recorded anything. */
   settled: string | null
+  /** A different chat is visible in this PTY. Its doors still carry the original token. */
+  switchedFrom?: string
   /**
    * Where the project is NOW: what the record is written in, what the lists compare and what a
    * row says. The folder the program was started in until the project's folder is renamed or moved
@@ -855,7 +857,7 @@ function liveActivity(runs: Iterable<Run>, project: string | null): ActivityRow[
     /* Its place, always (the kit's `activityPlace`): the space by its whole path, and the kehikko. */
     const read = readPlaces(run.projectPath)
     const session = run.settled ?? run.id
-    const placed = !read.ok || unavailable(read.value, session, run.key ?? undefined) ? null
+    const placed = run.switchedFrom || !read.ok || unavailable(read.value, session, run.key ?? undefined) ? null
       : rowPlace(placeEntryFor(read.value, session)) ?? activityPlace(run.at)
     const place: NonNullable<ActivityRow['place']> = placed ?? {}
     /* Its subagents' finished research (research.ts): an item each, until the person opens the session. */
@@ -1688,7 +1690,7 @@ export class Runs {
       const key = run.settled ?? run.id
       held.add(key)
       held.add(run.id)
-      if (run.rested || run.stopping || !run.settled) continue
+      if (run.rested || run.stopping || !run.settled || run.switchedFrom) continue
       const read = readPlaces(run.projectPath)
       if (!read.ok || unavailable(read.value, key, run.key ?? undefined)) continue
       const settings = readSettings(run.projectPath)
@@ -1826,7 +1828,7 @@ export class Runs {
    */
   deliver(key: string, text: string, messages: readonly AgentMessage[] = [], report?: ReportSubmission): boolean {
     const run = this.runOf(key)
-    if (!run || run.pty.closed || run.settled !== key || run.rested || run.stopping || run.state === 'needs-you' || !readSettings(run.projectPath).wakeOnMessages) return false
+    if (!run || run.switchedFrom || run.pty.closed || run.settled !== key || run.rested || run.stopping || run.state === 'needs-you' || !readSettings(run.projectPath).wakeOnMessages) return false
     const read = readPlaces(run.projectPath)
     if (!read.ok || unavailable(read.value, key, run.key ?? undefined)) return false
     if (this.deliveryState(run) !== 'idle' || !text.trim()) return false
@@ -1967,6 +1969,7 @@ export class Runs {
        the record is rewritten to. One whose parent is not here is said in plain words. */
     if (asked.session && !this.find(asked.session)) {
       const top = await this.topOf(projectPath, asked.session)
+      if (top && 'code' in top) return top
       if (top && 'orphan' in top) return { code: CLOSED.orphaned, why: ORPHANED }
       if (top && top.id !== asked.session) {
         viewer.say({ session: top.id })
@@ -1976,7 +1979,7 @@ export class Runs {
 
     const running = asked.session ? this.find(asked.session) : null
     if (running) {
-      if (running.settled && running.settled !== this.sessionOf(asked.session!)) {
+      if (running.switchedFrom || (running.settled && running.settled !== this.sessionOf(asked.session!))) {
         return { code: CLOSED.refused, why: 'That terminal switched chats. Close it before reopening the original chat.' }
       }
       if (!this.claim(running, projectPath, asked.projectId ?? null)) return { code: CLOSED.refused, why: 'That session is running in another project.' }
@@ -2074,7 +2077,7 @@ export class Runs {
   /** A view of a conversation this module runs, by its id: attached to, never started (`agent.tasks`' view). */
   watchOne(asked: Extract<Opening, { what: 'watch' }>, viewer: Viewer): Run | Refusal {
     const run = this.find(asked.session)
-    if (!run || run.ended || (run.settled && run.settled !== this.sessionOf(asked.session))) return { code: CLOSED.refused, why: 'That conversation is not running here now.' }
+    if (!run || run.ended || run.switchedFrom || (run.settled && run.settled !== this.sessionOf(asked.session))) return { code: CLOSED.refused, why: 'That conversation is not running here now.' }
     this.attach(run, viewer, asked.cols, asked.rows, 'attached', !asked.unwatched)
     return run
   }
@@ -2154,6 +2157,7 @@ export class Runs {
        before the conversation is filed and pages are told: from the hook of its own plugin. */
     const run = token && PLACE_TOKEN.test(token) ? [...this.runs.values()].find((one) => one.what === 'session' && !one.ended && one.token === token) : undefined
     if (run && event === 'SessionStart' && this.program.isId(session) && session !== (run.settled ?? run.id)) await this.moveTo(run, session).catch(() => {})
+    if (run?.switchedFrom) return null
     let addressed: string | null = null
     if (event === 'UserPromptSubmit' && prompt && token && this.program.isId(session)) {
       const project = this.decisionProject(token)
@@ -2244,6 +2248,7 @@ export class Runs {
   placeOf(token: string, projectPath: string | null): RecordedPlace | null {
     const place = this.tokens.placeOf(token, projectPath)
     if (!place) return null
+    if (this.sessions().some(run => run.token === token && run.switchedFrom)) return null
     const run = this.find(place.conversation)
     const read = readPlaces(run?.projectPath ?? projectPath)
     if (!read.ok || unavailable(read.value, place.conversation, run?.key ?? undefined)) return null
@@ -2298,7 +2303,10 @@ export class Runs {
    * sub-agent's thread — the conversation that spawned it, which then takes its place wherever
    * the record names it (`follow`). `orphan` when that conversation is not on this computer.
    */
-  private async topOf(projectPath: string, id: string): Promise<Top | null> {
+  private async topOf(projectPath: string, id: string): Promise<Top | Refusal | null> {
+    const before = readPlaces(projectPath)
+    if (!before.ok) return { code: CLOSED.refused, why: before.error }
+    const expectedHome = homeOf(before.value, id)
     const top = await this.program.topOf(projectPath, id).catch(() => null)
     if (!top || 'orphan' in top) {
       if (top) this.log(`codex: ${id} is a sub-agent's thread and the conversation that spawned it is not on this computer — nothing was started`)
@@ -2306,8 +2314,8 @@ export class Runs {
     }
     if (top.id === id) return top
     const known = (await this.program.sessions(projectPath, [top.id])).find((one) => one.id === top.id)
-    const moved = follow(projectPath, id, top.id, { label: known?.label, lastActive: known?.lastActive })
-    if (!moved.ok) this.log(`codex: ${moved.error}`)
+    const moved = follow(projectPath, id, top.id, { expectedHome, label: known?.label, lastActive: known?.lastActive })
+    if (!moved.ok) return { code: CLOSED.refused, why: moved.error }
     this.log(`codex: ${id} is a sub-agent's thread — opened as the conversation that spawned it, ${top.id}, which the record now names in its place`)
     return top
   }
@@ -2357,49 +2365,27 @@ export class Runs {
     await this.moveTo(run, now, running)
   }
 
-  /**
-   * The process behind a run is on another conversation now — `/resume` or `/clear` typed in it, or
-   * the conversation carried on under a new id — once Codex has a record of it: the run
-   * follows, and so does the record. Carried on, the old id is the same conversation a step behind
-   * and is replaced wherever it is; switched (a `/clear`, a `/resume` of another), the new one is
-   * listed at the place and is what opens there next, and the old one stays listed. Asked from
-   * three sides — the run's process (`track`), its background job (`movedOn`) and its own
-   * `SessionStart` hook (`context`) — and done once.
-   */
-  private async moveTo(run: Run, said: string, running?: Running): Promise<void> {
+  // Codex keeps a conversation's id (headOf is identity). A real-to-real
+  // switch changes the screen only. The original chat keeps its own address.
+  private async moveTo(run: Run, said: string, _running?: Running): Promise<void> {
     if (run.ended || said === run.settled || !this.program.isId(said)) return
-    /* What it settles as: a sub-agent's thread (a hook run inside it, a lock its process holds) is the conversation that spawned it. */
+    const before = run.settled
     const now = await this.program.settled(run.projectPath, said, 0)
-    if (!now) return
-    if (run.ended || now === run.settled) return
-    if (!run.settled) learnSession(run.id, now)
-    const was = run.settled ?? run.id
-    const continued = (await this.head(run.projectPath, was, running)) === now
-    if (run.ended || now === run.settled) return
-    /* Switched: the question is the conversation's it left, whose record keeps it. */
-    if (run.settled && !continued) run.decision = null
+    if (!now || run.ended || run.settled !== before || now === before) return
+    if (!before) learnSession(run.id, now)
+    else {
+      this.fileQuestions(run)
+      run.decision = null
+      run.told = null
+      run.turnEnd = null
+      run.switchedFrom ??= before
+      if (run.switchedFrom === now) delete run.switchedFrom
+    }
     run.settled = now
     if (run.joined) run.joined = { ...run.joined, session: now }
-    this.log(`codex: the process behind ${run.id} is now on ${now} (${continued ? 'carried on from' : 'switched from'} ${was}) — recorded as its place's session`)
-    const known = (await this.program.sessions(run.projectPath, [now])).find((one) => one.id === now)
-    /* A new conversation is called what it is called, which may be nothing yet: never the old one's name. */
-    run.label = known?.label || (continued ? run.label : '')
-    /* Carried on: the old id is the same conversation a step behind, and is replaced wherever it is. */
-    if (continued) {
-      const moved = follow(run.projectPath, was, now, { label: known?.label, lastActive: known?.lastActive })
-      if (!moved.ok) this.log(`codex: ${moved.error}`)
-    }
-    /* Disconnected by a person: the conversation goes on disconnected under its new id, never listed again at `run.at`. */
-    const kept = stayDetached(run.projectPath, was, now)
-    if (run.at && !(kept.ok && isDetached(kept.value, now))) {
-      const written = attach(run.projectPath, run.at, now, { label: known?.label, lastActive: known?.lastActive })
-      if (!written.ok) this.log(`codex: ${written.error}`)
-    }
-    /* Switched: the token is the process's, and goes with it to the conversation it is on now (`passToken`). */
-    if (!continued) {
-      const passed = passToken(run.projectPath, was, now)
-      if (!passed.ok) this.log(`codex: ${passed.error}`)
-    }
+    const known = (await this.program.sessions(run.projectPath, [now])).find(one => one.id === now)
+    if (run.ended || run.settled !== now) return
+    run.label = known?.label ?? ''
     this.fileQuestions(run)
     this.recount(run.projectPath)
     for (const viewer of run.viewers) viewer.say({ exists: true, session: now, label: run.label })
@@ -2450,6 +2436,12 @@ export class Runs {
     await this.recovered(projectPath)
 
     const settled = await this.program.settled(projectPath, id, 0)
+    // Background wakes bypass open(). A different resolved id needs the
+    // same durable lineage repair before any process is launched.
+    if (asked.session && settled && settled !== id && learnedSession(id) !== settled) {
+      const moved = follow(projectPath, id, settled, { expectedHome: placeKey(asked.place) })
+      if (!moved.ok) return { code: CLOSED.refused, why: moved.error }
+    }
     if (asked.session && !settled) {
       return { code: CLOSED.refused, why: `${this.program.name} has no session by that id on this computer.` }
     }
@@ -2765,7 +2757,7 @@ export class Runs {
 
   /** Ask the program whether this session exists yet, and what it is called; record what it says. */
   async settle(run: Run): Promise<void> {
-    if (run.what !== 'session') return
+    if (run.what !== 'session' || run.switchedFrom) return
     if (!run.settled) {
       const settled = await this.program.settled(run.projectPath, run.id, run.startedAt)
       if (!settled || run.settled) return
@@ -2776,7 +2768,9 @@ export class Runs {
     run.asked += 1
     if (run.title) this.entitle(run.settled, run.title)
     delete run.title
-    const known = (await this.program.sessions(run.projectPath, [run.settled])).find((one) => one.id === run.settled)
+    const id = run.settled
+    const known = (await this.program.sessions(run.projectPath, [id])).find(one => one.id === id)
+    if (run.settled !== id) return
     const record = readPlaces(run.projectPath)
     const label = this.titled(run.settled, known, record.ok && Object.hasOwn(record.value.sessions, run.settled) ? record.value.sessions[run.settled] : undefined)
     if (run.place) {
@@ -2926,7 +2920,7 @@ export class Runs {
   tellFinished(token: string, kind: string, label: string, choices?: string[]): string | null {
     if (!PLACE_TOKEN.test(token) || !(TURN_KINDS as readonly string[]).includes(kind)) return null
     const run = [...this.runs.values()].find((one) => one.what === 'session' && !one.ended && one.token === token)
-    if (!run) return null
+    if (!run || run.switchedFrom) return null
     /* A decision's question is shown whole (protocol 2.55.0: up to the item's question limit, said by `readTellFinished`). */
     const words = label.replace(/\s+/g, ' ').trim().slice(0, kind === 'needs-decision' ? 1000 : 120)
     if (run.secret === null) return this.tellUnheard(run, token, kind as TurnKind, words, choices)
@@ -3091,7 +3085,7 @@ export class Runs {
   }
 
   private become(run: Run, state: State | null): void {
-    if (run.state === state) return
+    if (run.state === state || run.switchedFrom) return
     /* The kit's one live state (`liveState`): a conversation with no turn yet is at an empty prompt and has asked
        nothing; working or finishing is a turn; seen is on screen now, or a question looked at before. Null is a run
        that stopped. */
