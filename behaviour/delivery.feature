@@ -1,0 +1,49 @@
+Feature: Deliver messages to an idle Codex parent
+
+  @UC-CODEX-7
+  Scenario: A lost knock and repeated notices still yield one submission
+    Given an idle parent and a sibling waiting for permission
+    When two coordinators write and the knock is lost
+    Then the safety check and duplicate knocks submit one batch
+
+  @UC-CODEX-7
+  Scenario: Permission requested during a paste
+    Given an idle parent and a sibling waiting for permission
+    When a permission prompt interrupts delivery
+    Then the module sends no Enter and does not repeat the paste
+
+  @UC-CODEX-7
+  Scenario: Stop requested during a paste
+    Given an idle parent and a sibling waiting for permission
+    When a stop interrupts delivery
+    Then the module sends no Enter and does not repeat the paste
+
+  @UC-CODEX-7
+  Scenario: Transport failure after accepting a paste
+    Given an idle parent and a sibling waiting for permission
+    When the paste outcome is unknown
+    Then the module sends no Enter and does not repeat the paste
+
+  @UC-CODEX-7
+  Scenario: Terminal replacement during a paste
+    Given an idle parent and a sibling waiting for permission
+    When the terminal changes during delivery
+    Then the module sends no Enter and does not repeat the paste
+
+  @UC-CODEX-7
+  Scenario: Conversation replacement during a paste
+    Given an idle parent and a sibling waiting for permission
+    When the session changes during delivery
+    Then the module sends no Enter and does not repeat the paste
+
+  @UC-CODEX-7
+  Scenario: Failure before the host advances its cursor
+    Given an idle parent and a sibling waiting for permission
+    When a read fails before taking the messages
+    Then the safety check and duplicate knocks submit one batch
+
+  @UC-CODEX-7
+  Scenario: Ambiguous submission survives a delivery loop restart
+    Given an idle parent and a sibling waiting for permission
+    When the terminal disconnects after accepting Enter
+    Then the outcome stays unknown without another submission

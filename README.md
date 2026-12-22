@@ -289,8 +289,17 @@ no tool call and nobody typing "check your messages":
 The rule and the words are the protocol's (`messageDelivery`, `deliveryFor`, `typedMessages`, 2.48.0),
 the same in every agent module. Several messages are one bracketed paste, then Enter; escape
 sequences, carriage returns and control characters in a body are stripped, and its later lines are
-indented. A typed message is counted delivered: the notes and `read_messages({ unread: true })` do not
-say it again, and `read_messages` keeps it as history.
+indented. The host counts the batch delivered when the module takes the unread messages, before
+the terminal paste. A missed notification gets another check after five minutes. A batch that
+cannot yet be pasted stays in memory and can be lost on restart. The messages remain in
+`read_messages` history even if no prompt reached Codex.
+
+The module checks the terminal and conversation again before sending Enter. A stop, a changed
+conversation or a permission request can interrupt submission. Check the prompt for unsent text.
+If a terminal write fails with an uncertain outcome, the module avoids repeating the batch.
+The module log identifies the messages for paste and Enter. A `UserPromptSubmit` event identifies
+the session alone. Neither the delivery count nor the event establishes which messages the
+agent saw or answered.
 
 - **At its prompt**: typed a couple of seconds after the session settled.
 - **Working**: never typed into. It is told between its tool calls, in the same turn (`PostToolUse`); what it

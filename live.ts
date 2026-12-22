@@ -698,6 +698,8 @@ export interface Run {
    * Absent or null: nothing is being typed.
    */
   holding?: string[] | null
+  /** Stop requested, even if the PTY has yet to exit. */
+  stopping?: boolean
 }
 
 /** The id in `<projectPath>/.kehikot/project.json`, read with the protocol's `readProjectFile`, or null. Never throws. */
@@ -1590,7 +1592,7 @@ export class Runs {
    * asking the person, with text the person typed and has not sent, or not known — with the
    * sentence Compact and Clear say for each.
    */
-  standing(run: Run): { state: DeliveryState; why: string } {
+  standing(run: Run, beforeEnter = false): { state: DeliveryState; why: string } {
     if (run.what !== 'session' || run.ended) return { state: 'unknown', why: 'The session is not running.' }
     if (!run.settled) return { state: 'unknown', why: 'Nothing has been said in this conversation yet.' }
     if (run.prompt.chars > 0) return { state: 'typing', why: 'Something is typed at Codex’s prompt and not sent. Send it or clear it first.' }
@@ -1605,7 +1607,7 @@ export class Runs {
     if (!newest) return { state: 'unknown', why: 'It is not known yet whether Codex is waiting at its prompt.' }
     if (!newest.idle) return { state: newest.state, why: newest.why }
     /* At its prompt since the last line: said after it, or nothing said for a while after it. */
-    if (newest.at <= run.prompt.sentAt + newest.taken && this.now() - run.prompt.sentAt < TAKEN_AFTER) return { state: 'busy', why: 'Codex has not been seen at its prompt since a line was sent to it.' }
+    if (!beforeEnter && newest.at <= run.prompt.sentAt + newest.taken && this.now() - run.prompt.sentAt < TAKEN_AFTER) return { state: 'busy', why: 'Codex has not been seen at its prompt since a line was sent to it.' }
     /* Not what it prints: an idle program redraws when its terminal gains or loses the keyboard (measured), so printing says nothing here. */
     return { state: 'idle', why: '' }
   }
@@ -1673,7 +1675,7 @@ export class Runs {
       const key = run.settled ?? run.id
       held.add(key)
       held.add(run.id)
-      if (run.rested) continue
+      if (run.rested || run.stopping) continue
       const settings = readSettings(run.projectPath)
       out.push({
         key,
@@ -1737,16 +1739,44 @@ export class Runs {
    * they begin a line of their own and none of them is sent inside this one. The caller has checked that
    * nothing is at the prompt.
    */
-  private typeAtPrompt(run: Run, text: string): void {
-    run.holding = []
-    run.pty.write(text)
+  private typeAtPrompt(run: Run, text: string, delivery?: string): void {
+    const session = run.settled
+    const pty = run.pty
+    const held: string[] = [...(run.holding ?? [])]
+    run.holding = held
+    try {
+      run.pty.write(text)
+    } catch (error) {
+      run.holding = null
+      if (!delivery) throw error
+      // The transport can fail after accepting bytes. Never replay an ambiguous write.
+      run.prompt.chars = text.length
+      this.log(`${delivery}: paste outcome unknown, no Enter`)
+      return
+    }
+    if (delivery) this.log(`${delivery}: paste written, awaiting Enter`)
     setTimeout(() => {
-      if (run.ended) {
+      if (run.holding !== held) return
+      if (run.ended || run.stopping || run.rested || run.settled !== session || run.pty !== pty || this.runs.get(run.id) !== run) {
         run.holding = null
+        if (delivery) this.log(`${delivery}: session unavailable before Enter`)
         return
       }
-      run.pty.write('\r')
-      setTimeout(() => this.release(run), HELD_AFTER).unref?.()
+      // A permission request can arrive during the paste delay. Never submit to it.
+      if (delivery && (run.state === 'needs-you' || this.standing(run, true).state !== 'idle' || !readSettings(run.projectPath).wakeOnMessages)) {
+        run.prompt.chars = text.length
+        this.log(`${delivery}: prompt unavailable before Enter`)
+        this.release(run)
+        return
+      }
+      try {
+        run.pty.write('\r')
+        if (delivery) this.log(`${delivery}: Enter written, turn unconfirmed`)
+      } catch {
+        run.prompt.chars = text.length
+        this.log(`${delivery ?? 'codex'}: Enter outcome unknown`)
+      }
+      setTimeout(() => { if (run.holding === held) this.release(run) }, HELD_AFTER).unref?.()
     }, ENTER_AFTER).unref?.()
   }
 
@@ -1770,20 +1800,20 @@ export class Runs {
    * Tab and run every one as a turn of its own after the turn, when the session had long read what it
    * says (Jalez/kehikko#1066). A working session hears its messages between its tool calls (`PostToolUse`), and what it was not told is typed
    * together once it is back at its prompt. Never into a question on screen or text the person has not sent.
-   * False when it cannot be now, and the loop tries again at a later look.
+   * False only before attempting the paste, when the loop can safely retry. True retires the
+   * batch even if the PTY write is ambiguous. It does not confirm a turn or an answer.
    */
   deliver(key: string, text: string, messages: readonly AgentMessage[] = []): boolean {
     const run = this.runOf(key)
-    if (!run || run.rested) return false
+    if (!run || run.settled !== key || run.rested || run.stopping || run.state === 'needs-you' || !readSettings(run.projectPath).wakeOnMessages) return false
     if (this.deliveryState(run) !== 'idle' || !text.trim()) return false
     const now = this.now()
     run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
     run.stirredAt = now
     run.reminder.typed(now)
-    this.typeAtPrompt(run, pasted(text))
+    this.typeAtPrompt(run, pasted(text), `codex: ${key} messages ${messages.map(one => one.id).join(',')}`)
     const session = run.settled
     if (session && messages.some(one => one.answerItem)) this.resolve(run.projectPath, session, entry => inboxDecisions(entry, session, messages, now))
-    this.log(`codex: a message came for ${run.settled ?? run.id}, idle at its prompt; typed into it`)
     return true
   }
 
@@ -2917,6 +2947,7 @@ export class Runs {
     /* A new prompt: what the last turn was tagged with, or was about to be, is over. A decision
        it was waiting on is not: a typed-in report is a prompt too, and only an addressed reply answers. */
     if (event === 'UserPromptSubmit') {
+      this.log(`codex: ${run.settled ?? run.id} UserPromptSubmit (session only)`)
       run.told = null
       run.reminder.prompt(this.now())
       if (run.turnEnd) {
@@ -3323,6 +3354,7 @@ export class Runs {
     if (!run) return false
     /* A person ended it: whatever it was doing, it was not cut off (`recover`). */
     this.markWorking(run.projectPath, run.settled, 'finished')
+    run.stopping = true
     kill(run.pty)
     return true
   }
@@ -3368,6 +3400,7 @@ export class Runs {
   endAll(): void {
     this.toolCalls?.stop()
     for (const run of this.runs.values()) {
+      run.stopping = true
       kill(run.pty)
       /* This process is going: the session's folder goes now, not when the pty says it exited. */
       removeKit(run.plugin, this.options.agentsDir)
@@ -3419,7 +3452,7 @@ export function keptProjects(runs: Pick<Runs, 'know'>, options: Partial<Omit<Kno
  * it asks when the host knocks (`agent.delivery`), when a session is first listed, and every few minutes as a
  * safety. `sessions` is the runs' own list; the conformance test hands it one session to watch the loop idle.
  */
-export function deliveryOf(runs: Runs, log: (line: string) => void = () => {}, sessions: () => DeliverySession[] = () => runs.deliverySessions(), ask: typeof askHost = askHost) {
+export function deliveryOf(runs: Runs, log: (line: string) => void = () => {}, sessions: () => DeliverySession[] = () => runs.deliverySessions(), ask: typeof askHost = askHost, now = Date.now) {
   /* What the protocol's delivery keeps of a peek (2.163.0, `messages.peek`: every session due in one question), except for a conversation listed only for its question (`answersOnly`): what wakes
      that one is a word to it alone — the person's, or another conversation's once per question (#694, `answersQuestion`);
      never a module's notice. */
@@ -3429,7 +3462,7 @@ export function deliveryOf(runs: Runs, log: (line: string) => void = () => {}, s
     const messages = wakeMessages(data).filter((one) => answersQuestion(one, once))
     return { ...data, messages, unread: messages.length }
   }
-  return messageDelivery({ module: 'kehikot.codex', queues: false, sessions, filter, asker: ask, type: (key, text, messages) => runs.deliver(key, text, messages), resume: (key, text, messages) => runs.resumeFor(key, text, messages), log })
+  return messageDelivery({ module: 'kehikot.codex', queues: false, now, sessions, filter, asker: ask, type: (key, text, messages) => runs.deliver(key, text, messages), resume: (key, text, messages) => runs.resumeFor(key, text, messages), log })
 }
 
 export function theRuns(log: (line: string) => void = () => {}): Runs {
