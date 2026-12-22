@@ -194,7 +194,9 @@ export async function answer(
      what Codex reads from a hook, or nothing (204). */
   if (path === '/api/context') {
     if (method !== 'POST') return bad('this door takes POST', 405)
-    const said = await theRuns().context(query.get('event') ?? '', (query.get('session') ?? '').slice(0, 64), ticket)
+    const session = (query.get('session') ?? '').slice(0, 64)
+    const prompt = body?.session_id === session && !body.agent_id && typeof body.prompt === 'string' ? body.prompt : undefined
+    const said = await theRuns().context(query.get('event') ?? '', session, ticket, prompt)
     return said ? { status: 200, body: null, raw: { bytes: JSON.stringify(said), type: 'application/json' } } : { status: 204, body: null }
   }
 

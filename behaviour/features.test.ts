@@ -8,6 +8,7 @@ import { agentConformanceFeature, agentConformanceWorld } from 'kehikot-module-p
 
 import { conformanceHooks, conformanceSteps } from './conformance.ts'
 import { connectionSteps, ProgramWorld, programSteps } from './program-steps.ts'
+import { decisionSteps } from './decision-steps.ts'
 import { securitySteps } from './security-steps.ts'
 import { SecurityWorld } from './security-world.ts'
 import { CodexWorld } from './world.ts'
@@ -29,7 +30,7 @@ const features = readdirSync(import.meta.dir)
 
 /* Three worlds, one binding: every sentence of every feature has one definition, of whichever world plays it. */
 type World = CodexWorld | SecurityWorld | ProgramWorld
-const steps = [...placesSteps<CodexWorld>(), ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
+const steps = [...placesSteps<CodexWorld>(), ...decisionSteps, ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
 const catalogue = readFileSync(join(import.meta.dir, '../docs/use-cases.md'), 'utf8')
 const known = Array.from(catalogue.matchAll(/^## (UC-[A-Z0-9-]+) /gm), match => match[1]!)
 runFeatures<World>({ features, steps, useCases: { known, uncovered: [] }, world: async () => new CodexWorld(), worlds: { program: async () => new ProgramWorld(), security: async () => new SecurityWorld() }, runner: { describe, test } })

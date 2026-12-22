@@ -89,10 +89,13 @@ framing it: a session belongs to a project, and only a host says which.
   is answered, opened or ended (`needsYou` in live.ts, the same rule as the Claude module's).
 - **How a turn ended** (protocol 2.55.0, `turnEnd`, applied at `Stop`): `tell_finished({ event:
   "needs-decision", label })`, the question asked in the agent's reply, is an `attention` item with the
-  question's words and the session on it (protocol 2.120.0: no choices; `choices` from a cached tool
-  list is ignored and said so). The Inbox notifies; the person answers in the conversation, and the
-  prompt they type withdraws the item. An answer sent from an older Inbox is an ordinary stored message
-  and is still delivered once. **Go to it** (`opened.go`): once the conversation is on screen the page
+  question's words, optional choices and the session on it. Each question stays open across tasks and restarts, including
+  repeated questions with the same wording. Answer the specific Inbox item or use the command shown
+  above the terminal, for example `reply 7f31acde Yes`. Use `cancel 7f31acde` to withdraw that question
+  or `supersede 7f31acde 9ca06b47` to confirm that the second, later question replaces the first.
+  The project record keeps the outcome, time and answer or replacement. Older hosts that send only
+  the question text cannot close a decision. Use the chat command in that case.
+  **Go to it** (`opened.go`): once the conversation is on screen the page
   lands on the question (`kehikot-agent-kit/page/land-on`): the foot of the screen for a question Codex
   draws now, else the decision's last line searched for in the scrollback; not found, it says
   "Opened the conversation; the question is further up." It answers the host once (`land`), and from
