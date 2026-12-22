@@ -1,3 +1,4 @@
+import { reserveStart as reserve, releaseStart as release } from 'kehikot-agent-kit/record/attachment'
 import { pendingDecisions, readDecisions } from 'kehikot-agent-kit/run/decisions'
 import { type SpaceStep } from './spaces.ts'
 import { AttachmentConflict, assertAvailable, attachedIds, belonging, beside, isDetached, type AssignOptions, type BornAbout } from 'kehikot-agent-kit/record/belong'
@@ -6,7 +7,7 @@ import { restartOf } from 'kehikot-agent-kit/record/restart'
 import { isCleared } from 'kehikot-agent-kit/record/runs'
 import { isKehikkoKey, placeKey, readPlaceKey, sortedParts, type Place } from './place.ts'
 import { type NamedPlace } from 'kehikot-agent-kit/run/place'
-import { type Places, type Result, startBoot, besideOf, PLACE_TOKEN, type SessionEntry } from './recordModel.ts'
+import { type Places, type Result, besideOf, PLACE_TOKEN, type SessionEntry } from './recordModel.ts'
 import { change, readPlaces } from './recordStorage.ts'
 export { PLACE_TOKEN, FILE, WHERE, type PlaceEntry, type SessionEntry, type KeptDecision, type Places, type Result } from './recordModel.ts'
 export { readPlaces, readSettings, readRefusedFolders, writeSettings, flushRecord, recordParses, IGNORE, projectRoot } from './recordStorage.ts'
@@ -45,7 +46,6 @@ export function attach(
   return change(projectPath, (places) => {
     const key = placeKey(place)
     if (isDetached(places, id)) return false
-    if (places.starting?.[key]) throw new AttachmentConflict()
     assertAvailable(places, key, id)
     const was = Object.hasOwn(places.places, key) ? places.places[key] : undefined
     places.places[key] = {
@@ -222,7 +222,9 @@ export function unavailable(places: Places, id: string, fallback?: string): bool
     return ids.length !== 1 || ids[0] !== id
   }
   if (listedAt(places, id).length || places.sessions[id]?.ignored) return true
-  return !!fallback && attachedIds(places, fallback).length > 0
+  // The launch handle can ask for its startup context. A real id must
+  // have been filed successfully before it can speak for this space.
+  return !fallback || places.starting?.[fallback]?.handle !== id
 }
 
 /** A historical own pointer is used for display and deletion protection only. */
@@ -289,18 +291,11 @@ export { isCleared }
 // Codex chooses the actual conversation id. Keep its temporary handle out
 // of history, but reserve the space durably before launching the terminal.
 export function reserveStart(project: string, key: string, handle: string, token: string | null): Result<Places> {
-  return change(project, places => {
-    if (places.starting?.[key] || attachedIds(places, key).length) throw new AttachmentConflict()
-    places.starting ??= {}
-    places.starting[key] = { boot: startBoot, handle, token }
-  }, true)
+  return change(project, places => reserve(places, key, handle, token), true)
 }
 
 export function releaseStart(project: string, key: string, handle: string): Result<Places> {
-  return change(project, places => {
-    if (places.starting?.[key]?.handle !== handle) return false
-    delete places.starting[key]
-  }, true)
+  return change(project, places => release(places, key, handle), true)
 }
 
 /**
@@ -312,18 +307,10 @@ export function born(
   place: NamedPlace,
   id: string,
   token: string | null,
-  about: BornAbout & { handle?: string } = {},
+  about: BornAbout = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, places => {
-    const key = placeKey(place)
-    const pending = places.starting?.[key]
-    if (pending && !about.placeless) {
-      if (about.handle !== pending.handle && (!token || token !== pending.token)) throw new AttachmentConflict()
-      delete places.starting![key]
-    }
-    belong.born(places, place, id, token, about, now)
-  }, true)
+  return change(projectPath, places => belong.born(places, place, id, token, about, now), true)
 }
 
 /**
@@ -339,10 +326,7 @@ export function assign(
   options: AssignOptions = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, places => {
-    if (places.starting?.[placeKey(place)]) throw new AttachmentConflict()
-    belong.assign(places, place, id, options, now)
-  }, true)
+  return change(projectPath, places => belong.assign(places, place, id, options, now), true)
 }
 
 /** A conversation this module did not start, reported by Codex: listed as not yet assigned until somebody says. */

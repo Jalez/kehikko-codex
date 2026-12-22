@@ -1688,7 +1688,7 @@ export class Runs {
       const key = run.settled ?? run.id
       held.add(key)
       held.add(run.id)
-      if (run.rested || run.stopping) continue
+      if (run.rested || run.stopping || !run.settled) continue
       const read = readPlaces(run.projectPath)
       if (!read.ok || unavailable(read.value, key, run.key ?? undefined)) continue
       const settings = readSettings(run.projectPath)
@@ -2050,7 +2050,7 @@ export class Runs {
     for (;;) {
       const ended = run.ended
       await this.settle(run).catch(() => {})
-      if (hadTurn(run)) return { session: run.settled ?? run.id, run }
+      if (hadTurn(run) && (!run.place || placeless)) return { session: run.settled ?? run.id, run }
       if (ended) return { code: CLOSED.failed, why: `${this.program.name} ended before it took the task. Start the task again.` }
       if (this.now() >= until) break
       await new Promise((done) => setTimeout(done, wait.every))

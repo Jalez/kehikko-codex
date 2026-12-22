@@ -216,3 +216,28 @@ test('failed staging and failed spawn leave no owner and retry reserves before C
     expect(saved().places[key].sessions).toEqual([actual])
   } finally { flushRecord(); await world.end() }
 })
+
+test('failure to commit the real id withholds routing until a successful retry', async () => {
+  const world = new CodexWorld()
+  try {
+    const { runs, commands, open } = adapter(world)
+    const live = await open()
+    if ('code' in live) throw new Error(live.why)
+    const actual = world.conversation('Pending')
+    const blocker = join(world.project, '.kehikot', 'codex', `places.json.${process.pid}.tmp`)
+    mkdirSync(blocker)
+    learnSession(live.id, actual)
+    live.state = 'working'
+    await runs.settle(live)
+    expect(live.token).toBeTruthy()
+    expect((await runs.recordedPlace(live.token!, world.project)).place).toBeNull()
+    expect(runs.deliverySessions().some(row => row.key === actual)).toBe(false)
+    expect(runs.activity(world.project).find(row => row.session === actual)?.place).toBeUndefined()
+    expect(await open(second)).toBe(live)
+    expect(commands).toHaveLength(1)
+    renameSync(blocker, blocker + '.aside')
+    await runs.settle(live)
+    expect(runs.placeOf(live.token!, world.project)?.conversation).toBe(actual)
+    expect(runs.deliverySessions().some(row => row.key === actual)).toBe(true)
+  } finally { flushRecord(); await world.end() }
+})
