@@ -2,7 +2,7 @@
   "slides": [
     {
       "title": "Codex for the place you are on",
-      "body": "A session belongs to a place: the project, the space you are in and this kehikko. Pick another space, and that place’s session opens.",
+      "body": "Each project space has one attached Codex conversation. Opening the same space in another window or kehikko resumes that conversation.",
       "art": {
         "label": "the space picked in the bar, and the session kept for that place opening in a terminal",
         "shapes": [
