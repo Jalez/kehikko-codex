@@ -19,31 +19,19 @@ framing it: a session belongs to a project, and only a host says which.
 
 ## What it does
 
-- **A session per place.** A place is project + space + kehikko (a space is what was an epic and its parts; the older words are still read). Opening the
-  module there shows Codex's own UI in a terminal: the place's conversation, resumed by id
-  (`codex resume <id>`), or a new one. The conversation chooser lists this kehikko's conversations; Codex's
-  own `/resume` and `/clear` work in it, and the record follows (the session's own hooks name the
-  conversation it is on).
-- **One conversation chooser.** The View menu holds one chooser, labelled with the conversation on
-  screen ("Conversation: Fix login bug"): this kehikko's own under "This kehikko’s conversation", the
-  other conversations here under "Other conversations here", each with what it is doing in words
-  (working, needs you, finished, idle), when it was last active and "(running elsewhere)" when another
-  process has it (protocol 2.68.0 option headings and second lines; an older app shows the titles
-  alone). Then "New conversation" and "Disconnect this conversation". Nothing from another place, and
-  no Go menu: nothing here is a jump. Disconnect takes the one on screen off this kehikko; it is kept,
-  not ended, and a line says that typing `$kehikot-here` in it connects it again. Not confirmed, and no agent
-  may press any of these. A disconnected conversation is
-  off every place and stays off until a person connects it again: reopening it, its run going on, or
-  Codex carrying it on under a new id does not put it back. `$kehikot-here off`, typed in it, does
-  the same for a conversation no container has on screen.
-- **One conversation per space.** A space opens its **own** conversation, and never another (the agent kit's
-  `page/open-step`): not the one last open there, and never a run Root started in it. Runs are listed at their space
-  while they work and leave it by themselves once they end done and idle; their saved sessions are kept
-  (`record/runs`). When a space holds other conversations that will not leave by themselves, the module says so in the
-  Inbox — each by title, what it is doing and when it was last active — and a strip above the conversation lists them
-  with a **Delete** beside each. Delete asks once and names what is lost; it is refused while that conversation is
-  working or waiting for you, and for the space's own. Codex deletes no saved session from its command line, but
-  `codex archive <session>` archives one: Delete runs it, and says where the rollout file is now.
+- **One Codex chat per project and space.** This includes Root. Windows and kehikkos showing the
+  same space share one terminal, even before the first prompt. After a restart Codex resumes the
+  recorded chat by ID. If the transcript is missing, the module keeps the attachment and reports
+  the failure. Other agent modules have independent attachments.
+- **Choosing a chat.** When older records list several attached Codex chats, use **Choose a conversation**
+  to confirm which one to keep. The others disconnect and their transcripts stay on disk. A changed
+  list requires a fresh choice. Opening a chat for inspection, switching terminals or using Codex’s
+  `/resume` does not transfer a different chat’s messages. Chats listed in several spaces without
+  a recorded home need an explicit assignment before they can receive a space’s messages.
+- **Starting or connecting another chat.** Use **View** → **Disconnect this conversation** first.
+  You can reconnect a saved conversation with `$kehikot-here`. A task started for the space occupies
+  its attachment until the task finishes and leaves the list. A second task start is refused so its
+  brief cannot enter the existing conversation. Tasks without a space do not occupy Root.
 - **Filed with no command.** A conversation started here is filed under its place the moment
   Codex has a record of it (its first prompt) and is that kehikko's own when the kehikko had none.
   That holds at any container size: in a box too small for a terminal the session is started behind

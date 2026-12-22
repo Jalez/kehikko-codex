@@ -2,6 +2,7 @@ import { inRecordedFolders } from './runFolder.ts'
 import { elsewhereOf, sameProject, theRuns, type Elsewhere, type Run, type Runs } from './live.ts'
 import { placeKey, readPlaceKey, spaceKeyOf } from './place.ts'
 import { PROGRAM, headOf, home, type Program, type Recorded, type Running, type State } from './program.ts'
+import { attachedIds } from 'kehikot-agent-kit/record/belong'
 import { follow, homeOf, isCleared, isDetached, listedAt, ownOf, projectRoot, readPlaces, recordedIds, sessionsAt, type Places } from './record.ts'
 import { placeSpace } from './spaces.ts'
 import { contextWords, costSaid, percentOf, type Context } from './meter.ts'
@@ -102,6 +103,7 @@ export interface Listing {
   current?: string | null
   /** This place's OWN conversation: the one its frame names as its own. Null when it has none. */
   own?: string | null
+  attached?: string[]
   /** Where each listed conversation belongs, by id, when it belongs to another place: that place in a few words. */
   homes?: Record<string, string>
   /** Whether sessions started outside Kehikot are reported here (the SessionStart hook is installed). */
@@ -340,6 +342,7 @@ async function renderListing(data: ListingData): Promise<Listing> {
         return context ? { ...one, context } : one
       }),
     ),
+    attached: attachedIds(read.value, key),
     current: (() => {
       const entry = Object.hasOwn(read.value.places, key) ? read.value.places[key] : undefined
       return entry?.current && here.includes(entry.current) ? entry.current : null

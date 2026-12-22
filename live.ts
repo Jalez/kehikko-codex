@@ -31,13 +31,14 @@ import { DECISION_EVENT, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, T
 import { emptyPrompt, type Prompt } from 'kehikot-agent-kit/page/input'
 import { Gauges } from './gauges.ts'
 import { contextOf, type Context } from './meter.ts'
+import { ambiguousHome, attachedIds } from 'kehikot-agent-kit/record/belong'
 import { placeKey } from './place.ts'
 import { placeSpace, type SpaceStep } from './spaces.ts'
 import { extrasItem, type Extra } from 'kehikot-agent-kit/serve/extras-item'
 import { cutOffs, cutOffWords, lastPrompt, lastPromptSaid, midTurn } from './cutoff.ts'
 import { StatusReader } from './status.ts'
 import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State, type Top } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt,readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
+import { PLACE_TOKEN, unavailable, recordedFolder, assign, attach, born, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
@@ -813,7 +814,8 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
     if (one.state === 'needs-you' && (!one.turned || one.seen)) continue
     if (project !== null && one.projectPath !== project) continue
     said.add(one.session)
-    const placed = activityPlace(one.at)
+    const read = readPlaces(one.projectPath)
+    const placed = read.ok ? rowPlace(placeEntryFor(read.value, one.session)) ?? null : null
     const place: NonNullable<ActivityRow['place']> = placed ?? {}
     rows.push({
       id: one.session,
@@ -851,7 +853,10 @@ function liveActivity(runs: Iterable<Run>, project: string | null): ActivityRow[
        and each row says its own (`project`). */
     if (project !== null && !sameProject(run, project)) continue
     /* Its place, always (the kit's `activityPlace`): the space by its whole path, and the kehikko. */
-    const placed = activityPlace(run.at)
+    const read = readPlaces(run.projectPath)
+    const session = run.settled ?? run.id
+    const placed = !read.ok || unavailable(read.value, session, run.key ?? undefined) ? null
+      : rowPlace(placeEntryFor(read.value, session)) ?? activityPlace(run.at)
     const place: NonNullable<ActivityRow['place']> = placed ?? {}
     /* Its subagents' finished research (research.ts): an item each, until the person opens the session. */
     for (const one of run.found ?? []) {
@@ -928,15 +933,10 @@ export function waitingOf(payload: unknown): Waiting | null {
 /** Whether a conversation has had a turn: heard working or finishing, or recorded by the program, which it is from its first prompt on (the kit's `record/restart`). */
 export { hadTurn }
 
-/** The place a conversation's Inbox line goes to: the place it is open at, else the one it belongs to, else the first that lists it. */
+// A last-open pointer is viewing history. Only a resolved home routes messages.
 export function placeEntryFor(places: Places, id: string): PlaceEntry | null {
-  /* The first by key of the few places that name it (`currentAt`, `listedAt`: indexed once per record), never a sort of every place for every conversation. */
-  const first = (keys: readonly string[]) => (keys.length ? places.places[[...keys].sort((a, b) => a.localeCompare(b))[0]!]! : null)
-  const current = first(currentAt(places, id))
-  if (current) return current
   const home = homeOf(places, id)
-  if (home && Object.hasOwn(places.places, home)) return places.places[home]!
-  return first(listedAt(places, id))
+  return home && !unavailable(places, id) ? places.places[home]! : null
 }
 
 /** A place as an Inbox line carries it (`ActivityRow['place']`). */
@@ -1002,8 +1002,8 @@ export function recordRows(places: Places, projectPath: string, now: number, tit
       const at = Date.parse(places.sessions[id]!.lastActive ?? places.sessions[id]!.added)
       return Number.isFinite(at) ? at : null
     }
-    /* What the place opens (`openStep`): its own, else the most recently active one a person put there. */
-    const opens = entry.own && listed.includes(entry.own) ? entry.own : [...listed].filter((id) => !isRunId(id)).sort((a, b) => (lastOf(b) ?? 0) - (lastOf(a) ?? 0))[0]
+    /* Historical grouping for the Inbox only. Opening requires a unique attachment. */
+    const opens = entry.own && listed.includes(entry.own) ? entry.own : undefined
     const extras: Extra[] = listed
       .filter((id) => id !== opens)
       .map((id) => {
@@ -1689,6 +1689,8 @@ export class Runs {
       held.add(key)
       held.add(run.id)
       if (run.rested || run.stopping) continue
+      const read = readPlaces(run.projectPath)
+      if (!read.ok || unavailable(read.value, key, run.key ?? undefined)) continue
       const settings = readSettings(run.projectPath)
       out.push({
         key,
@@ -1825,6 +1827,8 @@ export class Runs {
   deliver(key: string, text: string, messages: readonly AgentMessage[] = [], report?: ReportSubmission): boolean {
     const run = this.runOf(key)
     if (!run || run.pty.closed || run.settled !== key || run.rested || run.stopping || run.state === 'needs-you' || !readSettings(run.projectPath).wakeOnMessages) return false
+    const read = readPlaces(run.projectPath)
+    if (!read.ok || unavailable(read.value, key, run.key ?? undefined)) return false
     if (this.deliveryState(run) !== 'idle' || !text.trim()) return false
     const now = this.now()
     run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
@@ -1872,6 +1876,8 @@ export class Runs {
   async resumeFor(key: string, text: string, messages: readonly AgentMessage[] = [], report?: ReportSubmission): Promise<boolean> {
     const where = this.asleep.get(key)
     if (!where || this.runOf(key) || !readSettings(where.projectPath).wakeOnMessages) return false
+    const read = readPlaces(where.projectPath)
+    if (!read.ok || !placeEntryFor(read.value, key)) return false
     const run = await this.start(where.projectPath, key, {
       what: 'session',
       projectPath: where.projectPath,
@@ -1908,7 +1914,7 @@ export class Runs {
   /** The run a session id names — by the id it was opened under or the one it settled as. */
   find(id: string): Run | null {
     for (const run of this.runs.values()) {
-      if (run.what === 'session' && (run.id === id || run.settled === id)) return run
+      if (run.what === 'session' && (run.id === id || run.settled === id || (!run.settled && learnedSession(run.id) === id))) return run
     }
     return null
   }
@@ -1918,7 +1924,7 @@ export class Runs {
    * id, and the conversation's is the one its program gave it. Any other id is itself.
    */
   sessionOf(asked: string): string {
-    return this.find(asked)?.settled ?? learnedSession(asked) ?? asked
+    return learnedSession(asked) ?? asked
   }
 
   /** The sessions running now, oldest first. */
@@ -1946,6 +1952,16 @@ export class Runs {
     const projectPath = root.value
     this.know(projectPath)
 
+    // A reconnect can lose the socket before Codex reports its durable id.
+    // Read the attachment here too, even if the page saw an empty listing.
+    if (!asked.session) {
+      const read = readPlaces(projectPath)
+      if (!read.ok) return { code: CLOSED.refused, why: read.error }
+      const ids = attachedIds(read.value, placeKey(asked.place))
+      if (ids.length > 1) return { code: CLOSED.refused, why: 'Several Codex chats are recorded here. Choose one in View and make it your own.' }
+      if (ids[0]) asked = { ...asked, session: ids[0] }
+    }
+
     /* A sub-agent's thread recorded as the place's conversation (as a module before 0.37.22 could):
        never resumed by itself — Codex refuses — but through the conversation that spawned it, which
        the record is rewritten to. One whose parent is not here is said in plain words. */
@@ -1960,6 +1976,9 @@ export class Runs {
 
     const running = asked.session ? this.find(asked.session) : null
     if (running) {
+      if (running.settled && running.settled !== this.sessionOf(asked.session!)) {
+        return { code: CLOSED.refused, why: 'That terminal switched chats. Close it before reopening the original chat.' }
+      }
       if (!this.claim(running, projectPath, asked.projectId ?? null)) return { code: CLOSED.refused, why: 'That session is running in another project.' }
       this.remember(running, asked.place)
       this.attach(running, viewer, asked.cols, asked.rows, 'attached', !asked.unwatched)
@@ -1967,19 +1986,13 @@ export class Runs {
     }
 
     const id = asked.session ?? this.program.newId()
-    const inFlight = this.starting.get(id)
-    const started = inFlight ?? this.start(projectPath, id, asked)
-    if (!inFlight) {
-      this.starting.set(id, started)
-      void started.finally(() => this.starting.delete(id))
-    }
-    const run = await started
+    const run = await this.start(projectPath, id, asked)
     if ('code' in run) {
       /* Said before the socket closes: a close reason is 123 bytes, and this is what the page asks its person with. */
       if (run.elsewhere) viewer.say({ elsewhere: run.elsewhere, session: id })
       return run
     }
-    this.attach(run, viewer, asked.cols, asked.rows, inFlight ? 'attached' : run.joined && !run.owned ? 'background' : run.copyOf ? 'copy' : run.settled ? 'resumed' : 'new', !asked.unwatched)
+    this.attach(run, viewer, asked.cols, asked.rows, run.viewers.size ? 'attached' : run.joined && !run.owned ? 'background' : run.copyOf ? 'copy' : run.settled ? 'resumed' : 'new', !asked.unwatched)
     return run
   }
 
@@ -2061,7 +2074,7 @@ export class Runs {
   /** A view of a conversation this module runs, by its id: attached to, never started (`agent.tasks`' view). */
   watchOne(asked: Extract<Opening, { what: 'watch' }>, viewer: Viewer): Run | Refusal {
     const run = this.find(asked.session)
-    if (!run || run.ended) return { code: CLOSED.refused, why: 'That conversation is not running here now.' }
+    if (!run || run.ended || (run.settled && run.settled !== this.sessionOf(asked.session))) return { code: CLOSED.refused, why: 'That conversation is not running here now.' }
     this.attach(run, viewer, asked.cols, asked.rows, 'attached', !asked.unwatched)
     return run
   }
@@ -2229,7 +2242,13 @@ export class Runs {
 
   /** The place a token's conversation belongs to, as the record says — what a Kehikot door is told (the kit's `placeOf`). */
   placeOf(token: string, projectPath: string | null): RecordedPlace | null {
-    return this.tokens.placeOf(token, projectPath)
+    const place = this.tokens.placeOf(token, projectPath)
+    if (!place) return null
+    const run = this.find(place.conversation)
+    const read = readPlaces(run?.projectPath ?? projectPath)
+    if (!read.ok || unavailable(read.value, place.conversation, run?.key ?? undefined)) return null
+    const saved = read.value.sessions[place.conversation]?.token
+    return saved && saved !== token ? null : place
   }
 
   /** What a restart of this module would end now, for the host's `HELD_PATH` (protocol 2.195.0): counts, nothing else. */
@@ -2239,7 +2258,9 @@ export class Runs {
 
   /** What the host is answered about a token (`/api/kehikot/place`, the kit's `recordedPlace`). */
   async recordedPlace(token: string, projectPath: string | null, facts = false): Promise<RecordedPlaceResult> {
-    return this.tokens.recordedPlace(token, projectPath, facts)
+    const result = await this.tokens.recordedPlace(token, projectPath, facts)
+    if (result.place && this.placeOf(token, projectPath)?.conversation !== result.place.conversation) return { ok: true, place: null }
+    return result
   }
 
   /** Which doors a running session would be given now that it was not, and which it has that its kehikko no longer holds (the kit's `doorsChanged`). */
@@ -2351,6 +2372,7 @@ export class Runs {
     const now = await this.program.settled(run.projectPath, said, 0)
     if (!now) return
     if (run.ended || now === run.settled) return
+    if (!run.settled) learnSession(run.id, now)
     const was = run.settled ?? run.id
     const continued = (await this.head(run.projectPath, was, running)) === now
     if (run.ended || now === run.settled) return
@@ -2386,6 +2408,42 @@ export class Runs {
   }
 
   private async start(projectPath: string, id: string, asked: Extract<Opening, { what: 'session' }>): Promise<Run | Refusal> {
+    // Viewer, restart recovery, message wake and host tasks share this guard.
+    // A task brief must never be given to a chat already in the space.
+    const key = placeKey(asked.place)
+    const slot = JSON.stringify([projectPath, key])
+    const occupied: Refusal = { code: CLOSED.refused, why: 'This space already has a Codex chat. Open it or disconnect it first.' }
+    if (!asked.session && !asked.placeless) {
+      const read = readPlaces(projectPath)
+      if (!read.ok) return { code: CLOSED.refused, why: read.error }
+      if (attachedIds(read.value, key).length) return occupied
+      const fresh = this.starting.get(slot) ?? this.sessions().find(one =>
+        one.projectPath === projectPath && one.key === key && one.place && !one.placeless && !one.ended)
+      if (fresh) return asked.task ? occupied : fresh
+    }
+    const running = this.find(id)
+    if (running) {
+      if (running.projectPath !== projectPath || (running.settled && running.settled !== id)) return occupied
+      return running
+    }
+    const pending = this.starting.get(id)
+    if (pending) {
+      const run = await pending
+      return 'code' in run || run.projectPath === projectPath ? run : occupied
+    }
+    const started = this.spawnSession(projectPath, id, asked)
+    this.starting.set(id, started)
+    const reserve = !asked.session && !asked.placeless
+    if (reserve) this.starting.set(slot, started)
+    try {
+      return await started
+    } finally {
+      this.starting.delete(id)
+      if (reserve) this.starting.delete(slot)
+    }
+  }
+
+  private async spawnSession(projectPath: string, id: string, asked: Extract<Opening, { what: 'session' }>): Promise<Run | Refusal> {
     const found = this.program.find()
     if (!found.file) return { code: CLOSED.missing, why: `${this.program.name} is not installed.` }
     /* The look at what a restart cut off goes first: it may be this very conversation. */
@@ -2549,7 +2607,7 @@ export class Runs {
       folder: where.folder,
       projectId,
       restarting: false,
-      place: asked.place,
+      place: settled ? null : asked.place,
       at: asked.place,
       key: placeKey(asked.place),
       label: '',
@@ -2640,18 +2698,17 @@ export class Runs {
     const read = readPlaces(run.projectPath)
     /* Disconnected by a person: opening it again is not their say. It stays off every place until
        somebody assigns it (Connect, $kehikot-here). */
-    const detached = read.ok && isDetached(read.value, run.settled)
-    const homeless = read.ok && !homeOf(read.value, run.settled)
+    if (!read.ok || isDetached(read.value, run.settled) || read.value.sessions[run.settled]?.cleared) return
+    const owners = attachedIds(read.value, placeKey(place))
+    if (owners.some(id => id !== run.settled)) return
+    const homeless = !homeOf(read.value, run.settled)
+    if (ambiguousHome(read.value, run.settled)) return
     /* A task started with no place is listed at the root and never made its own or given a home there by being
        opened (Jalez/kehikko#827): a person's say is Connect or "Make this the kehikko's own". */
-    const placelessTask = read.ok && isPlaceless(read.value, run.settled) && spaceOf(place).length === 0
-    const written = detached
-      ? read
-      : placelessTask
-        ? attach(run.projectPath, place, run.settled, { label: run.label, lastActive: this.now() })
-      : homeless
-        ? assign(run.projectPath, place, run.settled, { label: run.label, lastActive: this.now() })
-        : attach(run.projectPath, place, run.settled, { label: run.label, lastActive: this.now() })
+    const placelessTask = isPlaceless(read.value, run.settled) && spaceOf(place).length === 0
+    const write = homeless && !placelessTask ? assign : attach
+    const written = write(run.projectPath, place, run.settled, { label: run.label, lastActive: this.now() })
+    if (written.ok && run.token && homeless && !placelessTask) tokenFor(run.projectPath, run.settled, () => run.token!)
     if (!written.ok) this.log(`codex: ${written.error}`)
   }
 
@@ -2701,8 +2758,9 @@ export class Runs {
   async settle(run: Run): Promise<void> {
     if (run.what !== 'session') return
     if (!run.settled) {
-      run.settled = await this.program.settled(run.projectPath, run.id, run.startedAt)
-      if (!run.settled) return
+      const settled = await this.program.settled(run.projectPath, run.id, run.startedAt)
+      if (!settled || run.settled) return
+      run.settled = settled
       if (run.prepare) this.readOnlyIds.add(run.settled)
       for (const viewer of run.viewers) viewer.say({ exists: true, session: run.settled })
     }
@@ -2812,7 +2870,7 @@ export class Runs {
     const words = label.replace(/\s+/g, ' ').trim().slice(0, kind === 'needs-decision' ? 1000 : 120)
     const told = { kind, label: words, choices }
     const end = turnEnd({ told, waking: 0 })
-    const at = hit.home ? placeAt(places, hit.home) : null
+    const at = hit.home && !unavailable(places, hit.id) ? placeAt(places, hit.home) : null
     const place: NonNullable<ActivityRow['place']> = activityPlace(at) ?? {}
     const entry = places.sessions[hit.id]
     const question = turnQuestion(end, { module: ID, session: hit.id })
@@ -3160,6 +3218,15 @@ export class Runs {
        page of the kehikko that has none, not in the Inbox. A host closes an item absent from the list. */
     return activityRows(this.runs.values(), project, this.unviewed.values(), [...this.extras.values()].flat().concat([...this.toldAdopted.values()]))
       .filter((row) => !this.outlived(row))
+      .map(row => {
+        // Cached notices can predate an attachment change. Keep the question
+        // visible without advertising the old conversation as a live parent.
+        if (!row.session || !row.place) return row
+        const read = readPlaces(row.project)
+        if (read.ok && !unavailable(read.value, row.session)) return row
+        const { place: _place, ...unplaced } = row
+        return unplaced
+      })
       .slice(0, ACTIVITY_ITEMS)
   }
 

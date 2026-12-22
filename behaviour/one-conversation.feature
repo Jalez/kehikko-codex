@@ -4,18 +4,18 @@ Feature: One conversation per space
   Runs Root starts in a space leave it by themselves once they end done.
   Any other conversation the space holds is said in the Inbox, and has a Delete that asks once.
 
-  Scenario: A space opens its own conversation, not the run Root started there
+  Scenario: A legacy run and a personal conversation need an explicit choice
     Given the space "Auth" whose own conversation is "Plan the login"
     And Root started a run "Fix the tests" in "Auth"
     When the person opens "Auth"
-    Then "Plan the login" is on screen
+    Then "Choose a conversation" is on screen
 
-  Scenario: A space opens its own conversation, whatever an older release left as its last open
+  Scenario: A legacy last open cannot decide which conversation to keep
     Given the space "Auth" whose own conversation is "Plan the login"
     And "Draft the docs" was connected to "Auth" from elsewhere
     And an older release left "Draft the docs" as the last open in "Auth"
     When the person opens "Auth"
-    Then "Plan the login" is on screen
+    Then "Choose a conversation" is on screen
 
   Scenario: A run that ends done leaves the space by itself, and is not said in the Inbox
     Given the space "Auth" whose own conversation is "Plan the login"

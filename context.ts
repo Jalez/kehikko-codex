@@ -10,7 +10,7 @@ import { folderOf, postingPort } from './posting.ts'
 import { BOOT, restartedSince } from './restarted.ts'
 import { restartNote, unguardedSaid } from './workQueue.ts'
 import { kitSkills, skillsText } from './skills.ts'
-import { PLACE_TOKEN, born, byToken, homeOf, isPlaceless, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
+import { PLACE_TOKEN, unavailable, born, byToken, homeOf, isPlaceless, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
 import { type ContextNeeds, FILE_TRIES, FILE_EVERY, type HookAnswer, EVENTS, readTold, SELF, heldFor, type Said, SAID_CHANGES, writeTold, type Started } from './contextHistory.ts'
 export { type Started, type ContextNeeds, type ContextEvent, type HookAnswer, type Told, type Said, SELF, RESEARCH_LINE, readTold, boardToldOf, toldWords } from './contextHistory.ts'
 
@@ -171,7 +171,8 @@ function currentPlace(projectPath: string, session: string, started: Started) {
   /* Where it belongs now: the record's say, else where it was started (it is filed there at its first prompt). */
   const read = readPlaces(projectPath)
   const places = read.ok ? read.value : null
-  const home = places ? homeOf(places, session) : null
+  if (!places || unavailable(places, session, placeKey(started.place))) return null
+  const home = homeOf(places, session)
   const entry = places && Object.hasOwn(places.sessions, session) ? places.sessions[session] : undefined
   return home && places ? named(home, places, started.place) : entry?.detached || entry?.ignored ? null : started.place
 }

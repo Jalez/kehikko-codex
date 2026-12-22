@@ -1,6 +1,6 @@
 import { pendingDecisions, readDecisions } from 'kehikot-agent-kit/run/decisions'
 import { type SpaceStep } from './spaces.ts'
-import { belonging, beside, isDetached, type AssignOptions, type BornAbout } from 'kehikot-agent-kit/record/belong'
+import { AttachmentConflict, assertAvailable, attachedIds, belonging, beside, isDetached, type AssignOptions, type BornAbout } from 'kehikot-agent-kit/record/belong'
 import { currentAt, listedAt } from 'kehikot-agent-kit/record/reads'
 import { restartOf } from 'kehikot-agent-kit/record/restart'
 import { isCleared } from 'kehikot-agent-kit/record/runs'
@@ -44,13 +44,15 @@ export function attach(
 ): Result<Places> {
   return change(projectPath, (places) => {
     const key = placeKey(place)
+    if (isDetached(places, id)) return false
+    assertAvailable(places, key, id)
     const was = Object.hasOwn(places.places, key) ? places.places[key] : undefined
     places.places[key] = {
       epic: place.epic,
       parts: sortedParts(place.parts),
       kehikko: beside(place.kehikko, place.kehikkoName ?? was?.kehikko?.name ?? '', place.kehikkoId ?? was?.kehikko?.id),
       sessions: was?.sessions.includes(id) ? was.sessions : [...(was?.sessions ?? []), id],
-      /* What was opened here last is what opens here next. */
+      /* Viewing history only. */
       current: id,
       /* Viewing a conversation here does not make it the place's own: that is a person's say (`assign`). */
       ...(was?.own ? { own: was.own } : {}),
@@ -178,8 +180,7 @@ export function passToken(projectPath: string | null | undefined, from: string, 
 /**
  * The place a conversation belongs to, as the record says — or null. A file
  * written before `home` existed says it too, when it can be read as a fact:
- * the one place that lists the conversation, or, of several, the one place
- * that has it as its last open. Anything else is not assigned: never guessed.
+ * the one place that lists the conversation. Viewing a chat cannot resolve multiple listings.
  * One a person disconnected (`detached`) and nobody assigned since belongs
  * nowhere: no listing is read for it.
  */
@@ -194,8 +195,7 @@ export function homeOf(places: Places, id: string): string | null {
   /* The places that list it, from the record's index (`listedAt`): never a scan of every place for every conversation. */
   const listing = listedAt(places, id)
   if (listing.length === 1) return listing[0]!
-  const current = listing.filter((key) => places.places[key]!.current === id)
-  return current.length === 1 ? current[0]! : null
+  return null
 }
 
 /**
@@ -211,12 +211,25 @@ export function placeAt(places: Places | null | undefined, key: string): (Omit<P
   return { ...place, kehikko: besideOf(entry?.kehikko) }
 }
 
-/** A place's own conversation: the one it says, or — in a file from before `own` — its last open. */
+// History can outlive an attachment. Only the sole attached conversation
+// may represent the space to the host, even while another terminal is visible.
+export function unavailable(places: Places, id: string, fallback?: string): boolean {
+  if (isDetached(places, id) || isCleared(places, id)) return true
+  const home = homeOf(places, id)
+  if (home) {
+    const ids = attachedIds(places, home)
+    return ids.length !== 1 || ids[0] !== id
+  }
+  if (listedAt(places, id).length || places.sessions[id]?.ignored) return true
+  return !!fallback && attachedIds(places, fallback).length > 0
+}
+
+/** A historical own pointer is used for display and deletion protection only. */
 export function ownOf(places: Places, key: string): string | null {
   const entry = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-  if (entry?.own) return entry.own
-  /* A task started with no place that was opened here last is not the place's own (Jalez/kehikko#827). */
-  return entry?.current && !isPlaceless(places, entry.current) ? entry.current : null
+  const ids = attachedIds(places, key)
+  if (entry?.own && ids.includes(entry.own)) return entry.own
+  return ids.length === 1 && !places.sessions[ids[0]!]?.task ? ids[0]! : null
 }
 
 /**
@@ -300,7 +313,7 @@ export function assign(
   options: AssignOptions = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, (places) => belong.assign(places, place, id, options, now))
+  return change(projectPath, (places) => belong.assign(places, place, id, options, now), true)
 }
 
 /** A conversation this module did not start, reported by Codex: listed as not yet assigned until somebody says. */
@@ -339,12 +352,13 @@ export function tokenFor(projectPath: string | null | undefined, id: string, fre
  */
 export function detach(projectPath: string | null | undefined, key: string, id: string): Result<Places> {
   if (!readPlaceKey(key)) return { ok: false, error: 'That is not a place this module wrote.' }
-  return disconnect(projectPath, id)
+  return disconnect(projectPath, id, Date.now(), key)
 }
 
 /** What `detach` does, for a conversation whatever place it is on: off every list, no home, `detached`. */
-export function disconnect(projectPath: string | null | undefined, id: string, now = Date.now()): Result<Places> {
+export function disconnect(projectPath: string | null | undefined, id: string, now = Date.now(), expectedKey?: string): Result<Places> {
   return change(projectPath, (places) => {
+    if (expectedKey && !attachedIds(places, expectedKey).includes(id)) throw new AttachmentConflict()
     for (const entry of Object.values(places.places)) {
       entry.sessions = entry.sessions.filter((one) => one !== id)
       if (entry.current === id) delete entry.current
@@ -354,7 +368,7 @@ export function disconnect(projectPath: string | null | undefined, id: string, n
     const session = places.sessions[id]!
     delete session.home
     session.detached = new Date(now).toISOString()
-  })
+  }, true)
 }
 
 /**
@@ -398,6 +412,8 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.step ? { step: was.step } : {}),
     ...(was?.prepare ? { prepare: true as const } : {}),
     ...(was?.task ? { task: true as const } : {}),
+    ...(was?.kept ? { kept: true as const } : {}),
+    ...(was?.cleared ? { cleared: was.cleared } : {}),
     ...(was?.title ? { title: was.title } : {}),
     ...(was?.folder ? { folder: was.folder } : {}),
   }

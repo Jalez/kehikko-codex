@@ -1,3 +1,4 @@
+import { confirmReplacement } from 'kehikot-agent-kit/page/open-step'
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { NOT_COVERED, type Covered, type FindCount } from 'kehikot-module-protocol/client'
 import { showIsNews, tileItemOf, type ActivityItem, type BoxSize, type FooterItemInput, type HeaderItemInput, type SharedShow } from 'kehikot-module-protocol'
@@ -463,7 +464,8 @@ export function Sessions({
   const wanting = Boolean(at && here && !installing && !view && step?.do === 'install')
   /* What the place opens, and the others it lists: the ones the strip offers to delete. */
   const opens = here ? decide(here) : null
-  const others: OtherHere[] = here
+  const conflict = (here?.attached?.length ?? 0) > 1
+  const others: OtherHere[] = here && !conflict
     ? connected(here)
         .filter((one) => one.id !== (opens?.do === 'open' ? opens.session : null))
         .map((one) => ({
@@ -475,7 +477,7 @@ export function Sessions({
     : []
 
   /* Drawn without a terminal (protocol 2.70.0): what is on screen is words, not a session to wait for. */
-  const wordsOnly = Boolean((cover && cover !== 'waiting' && !(view || installing)) || (!cover && at && refusal && !view) || wanting || questioning || leftAlone)
+  const wordsOnly = Boolean((cover && cover !== 'waiting' && !(view || installing)) || (!cover && at && refusal && !view) || (conflict && !view) || wanting || questioning || leftAlone)
   useEffect(() => {
     if (wordsOnly) onDrawn?.()
   }, [wordsOnly, onDrawn])
@@ -560,9 +562,9 @@ export function Sessions({
      screen — what it is besides this module's own — is the footer's, and the header only chooses. */
   const drawsFooter = hosted?.drawsFooter === true
   const items = useMemo<HeaderItemInput[]>(
-    () => (usable ? [...viewHeader({ rows: worded, own: here ? here.own : undefined, viewing: view?.session ?? null, viewingLabel: label, viewingElsewhere: Boolean(how) && how?.word !== 'unchecked' && how?.word !== LEFT_OUT, now: Date.now() }), ...workingItem(worded, view?.session ?? null, states, UNTITLED), ...resumeToggle(resumeOn)] : []),
+    () => (usable ? [...viewHeader({ rows: worded, own: conflict ? null : here?.own, viewing: view?.session ?? null, viewingLabel: label, viewingElsewhere: Boolean(how) && how?.word !== 'unchecked' && how?.word !== LEFT_OUT, now: Date.now() }), ...workingItem(worded, view?.session ?? null, states, UNTITLED), ...resumeToggle(resumeOn)] : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [usable, JSON.stringify(workingItem(worded, view?.session ?? null, states, UNTITLED)), JSON.stringify(worded.map((one) => [one.id, one.label, one.state ?? '', one.lastActive, one.running, one.elsewhere ?? null, one.as ?? null])), here?.own, view?.session, label, how?.word, resumeOn],
+    [usable, JSON.stringify(workingItem(worded, view?.session ?? null, states, UNTITLED)), JSON.stringify(worded.map((one) => [one.id, one.label, one.state ?? '', one.lastActive, one.running, one.elsewhere ?? null, one.as ?? null])), here?.own, conflict, view?.session, label, how?.word, resumeOn],
   )
   useEffect(() => {
     hosted?.header(items)
@@ -677,6 +679,7 @@ export function Sessions({
     }
     if (item === FOOT.START_NEW) {
       if (!footState.ended?.fresh) return 'There is nothing here that needs a new conversation.'
+      if (here?.attached?.length) return 'Disconnect the attached chat in View before starting another.'
       open(null, false, true)
       return true
     }
@@ -705,6 +708,16 @@ export function Sessions({
       .then((told) => setToldOpen((was) => (was?.session === session ? { session, told, error: null } : was)))
       .catch((error: unknown) => setToldOpen((was) => (was?.session === session ? { session, told: null, error: error instanceof Error ? error.message : String(error) } : was)))
   }
+  const choose = (session: string): PressAnswer => {
+    const attached = here?.attached
+    if (!at || !attached || !api.assign) return 'Refresh the conversation list before changing the attached chat.'
+    if (!confirmReplacement(attached, session)) return true
+    void api.assign(at.projectPath, at.key, session, true, at.kehikkoName, attached)
+      .then(() => { if (view && view.session !== session) drop(view.n) })
+      .catch((error: unknown) => window.alert(error instanceof Error ? error.message : String(error)))
+      .finally(() => setAgain((n) => n + 1))
+    return true
+  }
   if (hosted) {
     hosted.presses.current = ({ item, value, place, carried }) => {
       if (place === 'footer') return pressFooter(item, value, carried)
@@ -720,16 +733,17 @@ export function Sessions({
         /* Taken off the record, then off the screen: the place opens what it opens now — another of its
            conversations, or a new one with the bar — from the list read after the record changed. The
            conversation itself is not ended; typing the command in it connects it again. */
-        void api.detach(at.projectPath, at.key, session).finally(() => {
+        void api.detach(at.projectPath, at.key, session).then(() => {
           setListing(null)
           drop(gone)
           setFarewell({ place, title })
-          setAgain((n) => n + 1)
-        })
+        }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : String(error)))
+          .finally(() => setAgain((n) => n + 1))
         return true
       }
       if (item === VIEW && value === NEW) {
         if (session === null) return true
+        if (here?.attached?.length) return 'Disconnect the attached chat in View before starting another.'
         open(null, false, true)
         return true
       }
@@ -765,8 +779,7 @@ export function Sessions({
       }
       if (item === MAKE_OWN) {
         if (!session || !on || !at || !api.assign) return 'There is no conversation of this kehikko’s on screen to make its own.'
-        void api.assign(at.projectPath, at.key, session, true, at.kehikkoName).finally(() => setAgain((n) => n + 1))
-        return true
+        return choose(session)
       }
       return 'That is not something here.'
     }
@@ -781,7 +794,21 @@ export function Sessions({
 
       {toldOpen && toldOpen.session === (view?.session ?? null) && <ToldPanel told={toldOpen.told} error={toldOpen.error} onClose={() => setToldOpen(null)} />}
 
-      {!cover && at && refusal && !view && (trying ? (
+      {conflict && here && !cover && (
+        <section className="max-h-64 overflow-auto border-b p-3 text-sm" aria-label="Choose a conversation">
+          <strong>Choose a conversation</strong>
+          <p>Several Codex chats were saved here. Choose which one stays attached. All histories will be kept.</p>
+          {here.attached?.map(session => {
+            const row = here.sessions.find(one => one.id === session)
+            return <Button key={session} className="mt-2 block max-w-full truncate" size="sm" variant="outline"
+              title={session} onClick={() => choose(session)}>
+              Keep {row?.label || UNTITLED} · {session.slice(-8)}{row?.missing ? ' (missing on this computer)' : ''}
+            </Button>
+          })}
+        </section>
+      )}
+
+      {!conflict && !cover && at && refusal && !view && (trying ? (
         <Cover state="loading" name={NAME} detail={refusal}>
           {TRYING}
         </Cover>

@@ -12,28 +12,9 @@ import { placeSpace, type SpaceStep } from '../../spaces.ts'
  * What the page does when the canvas names a place, decided from what the
  * server says is there.
  *
- * ## The rule
- *
- * The container always shows Codex itself — its own UI, in a terminal
- * — and never a list of the project's conversations to pick from:
- *
- *   - the place has conversations connected (`view/conversations.ts`) → its
- *     own, at once; with no own, the most recently active one a person put
- *     there — never a run Kehikot started for the space (the agent kit's
- *     `page/open-step`);
- *   - none → a new conversation in the project's folder, after the canvas
- *     has stopped moving (`SETTLE_MS`). The page says above it that nothing
- *     is connected, and how to connect one.
- *
- * Which conversation that new one becomes is never guessed: it is this
- * place's once the person says something in it (it was started here), and
- * any other conversation is this place's once `$kehikot-here` is typed in it.
- *
- * Nothing is remembered as a default. The one thing that is remembered is
- * narrower and is not a default: which session THIS PAGE was showing for a
- * place, for as long as the page's tab lives (`held`, in `app.tsx`). A page
- * that reloads — which the plumbing does by itself when its server restarts —
- * comes back to what was on screen.
+ * The server lists the attached ids independently of the visible terminal.
+ * Resume the sole attachment even if its transcript is missing. Multiple
+ * candidates require the person's choice. An empty space starts a chat.
  *
  * ## Why this file holds no socket, no emulator and no React
  *
@@ -44,10 +25,6 @@ import { placeSpace, type SpaceStep } from '../../spaces.ts'
 
 export type Step = OpenStep
 
-/**
- * What the place opens: its own conversation, and never another (the agent kit's `openStep`, which this module's
- * copy moved to; the place's own now comes before the one last open there, and a run is never opened by itself).
- */
 export function decide(listing: Listing, showing: string | null = null): Step {
   return openStep(listing, showing)
 }

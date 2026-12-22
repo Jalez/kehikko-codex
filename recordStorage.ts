@@ -7,6 +7,7 @@ import { ID } from './manifest.ts'
 import { writtenPlaces } from 'kehikot-agent-kit/record/places'
 import { HeldWrites, writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
 import { RecordReads } from 'kehikot-agent-kit/record/reads'
+import { AttachmentConflict } from 'kehikot-agent-kit/record/belong'
 import { sweepRuns } from 'kehikot-agent-kit/record/runs'
 import { type Result, type Places, tidy, FILE, empty, NO_PROJECT } from './recordModel.ts'
 
@@ -75,7 +76,14 @@ export function writeSettings(projectPath: string | null | undefined, settings: 
 
 /** How the record is read and written: as every file here (`FILES`), with the `.gitignore` put beside it first. */
 const RECORD_FILES: TextFiles = {
-  read: (file) => FILES.read(file),
+  read: (file) => {
+    try {
+      return readFileSync(file, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+  },
   write: (file, text) => {
     unshared(file)
     FILES.write(file, text)
@@ -111,17 +119,33 @@ export const recordParses = {
  * Read, change, write — with no `await` anywhere between, on purpose (see the
  * essay above). What is written is held until the event is over (`held`).
  */
-export function change(projectPath: string | null | undefined, edit: (places: Places) => void | boolean): Result<Places> {
+export function change(projectPath: string | null | undefined, edit: (places: Places) => void | boolean, durable = false): Result<Places> {
   const file = fileFor(projectPath, true)
   if (!file.ok) return file
   const read = load(file.value, true)
   if (!read.ok) return read
   /* An edit that answers false found nothing to do, and nothing is written — unless runs that ended done leave
      their places now (the agent kit's `sweepRuns`: a run is never a place's own or last open, and goes once done). */
-  const declined = edit(read.value) === false
+  let declined: boolean
+  try {
+    declined = edit(read.value) === false
+  } catch (error) {
+    if (error instanceof AttachmentConflict) return { ok: false, error: error.message }
+    throw error
+  }
   const swept = sweepRuns(read.value)
   if (declined && !swept) return read
-  held.write(file.value, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)
+  const text = `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`
+  try {
+    if (durable) {
+      // A replacement or disconnect must survive a restart before reporting success.
+      held.flush()
+      writeWhenChanged(RECORD_FILES, file.value, text)
+    } else held.write(file.value, text)
+  } catch {
+    reads.changed()
+    return { ok: false, error: 'Could not save the Codex attachment. Check the project folder and try again.' }
+  }
   /* What this event read before the change is not what the record holds now. */
   reads.changed()
   return read
@@ -177,7 +201,11 @@ function fileFor(projectPath: string | null | undefined, make: boolean, name: st
   const escaped = escapesAny(root.value, levels)
   if (escaped) return { ok: false, error: escaped }
   if (make) {
-    mkdirSync(dir, { recursive: true })
+    try {
+      mkdirSync(dir, { recursive: true })
+    } catch {
+      return { ok: false, error: 'Could not create the Codex record folder.' }
+    }
     const after = escapesAny(root.value, levels)
     if (after) return { ok: false, error: after }
   }
@@ -205,7 +233,12 @@ export function projectRoot(projectPath: string | null | undefined): Result<stri
 
 function escapesAny(root: string, paths: string[]): string | null {
   for (const path of paths) {
-    if (!existsSync(path)) continue
+    try {
+      if (!statSync(path).isDirectory()) return 'The Codex record path is blocked by a file.'
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      return 'Could not read the Codex record folder.'
+    }
     const escaped = escapes(root, path)
     if (escaped) return escaped
   }
