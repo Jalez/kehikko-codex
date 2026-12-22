@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { CodexWorld } from '../behaviour/world.ts'
@@ -14,12 +14,13 @@ import { change } from '../recordStorage.ts'
 const root = { epic: null, parts: [], kehikko: { key: 'k1a2b3c4' } }
 const second = { ...root, kehikko: { key: 'k2a2b3c4' } }
 
-function adapter(world: CodexWorld) {
+function adapter(world: CodexWorld, failFirst = false) {
   const commands: string[][] = []
   const runs = new Runs({
     program: { ...PROGRAM, active: async () => ({ known: true, active: [] }) },
     spawn: (_file, args) => {
       commands.push(args)
+      if (failFirst && commands.length === 1) throw new Error('spawn failed')
       return { pid: 0, write() {}, resize() {}, kill() {}, onData() {}, onExit() {} }
     },
     port: () => 9, doors: async () => [], place: async () => null,
@@ -185,5 +186,33 @@ test('blocked record storage refuses manual attachment and blank launch', async 
     expect(assign(world.project, root, randomUUID()).ok).toBe(false)
     expect(await open()).toHaveProperty('code')
     expect(commands).toHaveLength(0)
+  } finally { flushRecord(); await world.end() }
+})
+
+test('failed staging and failed spawn leave no owner and retry reserves before Codex chooses its id', async () => {
+  const world = new CodexWorld()
+  try {
+    const file = join(world.project, '.kehikot', 'codex', 'places.json')
+    const blocker = `${file}.${process.pid}.tmp`
+    mkdirSync(blocker, { recursive: true })
+    const { runs, commands, open } = adapter(world, true)
+    expect(await open()).toHaveProperty('code')
+    expect(commands).toHaveLength(0)
+    renameSync(blocker, blocker + '.aside')
+    expect(await open()).toHaveProperty('code')
+    expect(commands).toHaveLength(1)
+    const key = placeKey(root)
+    const saved = () => JSON.parse(readFileSync(file, 'utf8'))
+    expect(saved().starting?.[key]).toBeUndefined()
+    const live = await open(second)
+    if ('code' in live) throw new Error(live.why)
+    expect(commands).toHaveLength(2)
+    expect(saved().starting[key].handle).toBe(live.id)
+    expect(assign(world.project, root, randomUUID()).ok).toBe(false)
+    const actual = world.conversation('After retry')
+    learnSession(live.id, actual)
+    await runs.settle(live)
+    expect(saved().starting?.[key]).toBeUndefined()
+    expect(saved().places[key].sessions).toEqual([actual])
   } finally { flushRecord(); await world.end() }
 })

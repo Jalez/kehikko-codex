@@ -246,7 +246,11 @@ export interface SessionEntry extends DecisionRecord {
   folder?: string
 }
 
+// A Codex process is owned by this adapter process. Pending starts from
+// an earlier boot have no resumable transcript and cannot occupy a slot.
+export const startBoot = crypto.randomUUID()
 export interface Places {
+  starting?: Record<string, { boot: string; handle: string; token: string | null }>
   version: 1
   places: Record<string, PlaceEntry>
   sessions: Record<string, SessionEntry>
@@ -275,6 +279,15 @@ export function tidy(raw: unknown): Places {
   const out = empty()
   if (typeof raw !== 'object' || raw === null) return out
   const { places, sessions } = raw as { places?: unknown; sessions?: unknown }
+  const pending = (raw as { starting?: Places['starting'] }).starting
+  if (pending && typeof pending === 'object') {
+    for (const [key, one] of Object.entries(pending)) {
+      if (one?.boot !== startBoot || !readPlaceKey(key) || typeof one.handle !== 'string') continue
+      if (one.token !== null && !PLACE_TOKEN.test(one.token)) continue
+      out.starting ??= {}
+      out.starting[key] = one
+    }
+  }
   readPlaceEntries(places, out)
   if (typeof sessions === 'object' && sessions !== null) {
     for (const [id, value] of Object.entries(sessions)) {
@@ -338,7 +351,7 @@ export function tidy(raw: unknown): Places {
     }
   }
   /* A place is its space's instance (protocol 2.133.0): older entries are found under their space, nothing rewritten (the agent kit's `foldPlaces`). */
-  return { version: 1, ...foldPlaces(out, { spaceKeyOf }, (lead, sessions) => ({ ...lead, sessions })) }
+  return { version: 1, ...(out.starting ? { starting: out.starting } : {}), ...foldPlaces(out, { spaceKeyOf }, (lead, sessions) => ({ ...lead, sessions })) }
 }
 
 function readPlaceEntries(places: unknown, out: Places) {

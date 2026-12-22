@@ -38,7 +38,7 @@ import { extrasItem, type Extra } from 'kehikot-agent-kit/serve/extras-item'
 import { cutOffs, cutOffWords, lastPrompt, lastPromptSaid, midTurn } from './cutoff.ts'
 import { StatusReader } from './status.ts'
 import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State, type Top } from './program.ts'
-import { PLACE_TOKEN, unavailable, recordedFolder, assign, attach, born, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
+import { PLACE_TOKEN, reserveStart, releaseStart, unavailable, recordedFolder, assign, attach, born, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
@@ -2575,6 +2575,14 @@ export class Runs {
     ]
     let pty: Pty
     let screen: Screen
+    const reservation = !settled && !asked.placeless ? placeKey(asked.place) : null
+    if (reservation) {
+      const saved = reserveStart(projectPath, reservation, id, token)
+      if (!saved.ok) {
+        removeKit(kit?.dir ?? null, this.options.agentsDir)
+        return { code: CLOSED.refused, why: saved.error }
+      }
+    }
     try {
       screen = await this.options.screen(asked.cols, asked.rows)
       pty = await this.options.spawn(found.file, args, {
@@ -2592,6 +2600,7 @@ export class Runs {
         },
       })
     } catch (error) {
+      if (reservation) releaseStart(projectPath, reservation, id)
       removeKit(kit?.dir ?? null, this.options.agentsDir)
       const why = error instanceof Error ? error.message : String(error)
       this.log(`codex: could not start ${found.file} in ${projectPath} — ${why}`)
@@ -2775,8 +2784,11 @@ export class Runs {
       if (this.taskIds.has(run.id)) this.taskIds.add(run.settled)
       /* A task started with no place, now or before a restart, is only listed where it opens (Jalez/kehikko#827). */
       const placeless = run.placeless || (record.ok && isPlaceless(record.value, run.settled))
-      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(run.task ? { task: true } : {}), ...(placeless ? { placeless: true } : {}), title: this.titles.get(run.settled), folder: run.folder ?? null })
-      if (!written.ok) this.log(`codex: ${written.error}`)
+      const written = born(run.projectPath, run.place, run.settled, run.token, { handle: run.id, label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(run.task ? { task: true } : {}), ...(placeless ? { placeless: true } : {}), title: this.titles.get(run.settled), folder: run.folder ?? null })
+      if (!written.ok) {
+        this.log(`codex: ${written.error}`)
+        return
+      }
       run.place = null
       if (run.state) this.markWorking(run.projectPath, run.settled, run.state, !run.joined)
     } else {
@@ -2803,6 +2815,7 @@ export class Runs {
       this.log(`codex: the installer exited with ${exitCode}; ${found.file ?? 'no binary found'}`)
     } else {
       await this.settle(run).catch(() => {})
+      if (run.place && !run.placeless && !run.settled) releaseStart(run.projectPath, placeKey(run.place), run.id)
       this.log(`codex: session ${run.settled ?? run.id} ended (${exitCode})`)
     }
     for (const viewer of [...run.viewers, ...run.joining.keys()]) viewer.close(code, why)

@@ -6,7 +6,7 @@ import { restartOf } from 'kehikot-agent-kit/record/restart'
 import { isCleared } from 'kehikot-agent-kit/record/runs'
 import { isKehikkoKey, placeKey, readPlaceKey, sortedParts, type Place } from './place.ts'
 import { type NamedPlace } from 'kehikot-agent-kit/run/place'
-import { type Places, type Result, besideOf, PLACE_TOKEN, type SessionEntry } from './recordModel.ts'
+import { type Places, type Result, startBoot, besideOf, PLACE_TOKEN, type SessionEntry } from './recordModel.ts'
 import { change, readPlaces } from './recordStorage.ts'
 export { PLACE_TOKEN, FILE, WHERE, type PlaceEntry, type SessionEntry, type KeptDecision, type Places, type Result } from './recordModel.ts'
 export { readPlaces, readSettings, readRefusedFolders, writeSettings, flushRecord, recordParses, IGNORE, projectRoot } from './recordStorage.ts'
@@ -45,6 +45,7 @@ export function attach(
   return change(projectPath, (places) => {
     const key = placeKey(place)
     if (isDetached(places, id)) return false
+    if (places.starting?.[key]) throw new AttachmentConflict()
     assertAvailable(places, key, id)
     const was = Object.hasOwn(places.places, key) ? places.places[key] : undefined
     places.places[key] = {
@@ -285,6 +286,23 @@ export { isDetached }
 /** Whether a run left its place's list once it ended done, and is not working again (the agent kit's). */
 export { isCleared }
 
+// Codex chooses the actual conversation id. Keep its temporary handle out
+// of history, but reserve the space durably before launching the terminal.
+export function reserveStart(project: string, key: string, handle: string, token: string | null): Result<Places> {
+  return change(project, places => {
+    if (places.starting?.[key] || attachedIds(places, key).length) throw new AttachmentConflict()
+    places.starting ??= {}
+    places.starting[key] = { boot: startBoot, handle, token }
+  }, true)
+}
+
+export function releaseStart(project: string, key: string, handle: string): Result<Places> {
+  return change(project, places => {
+    if (places.starting?.[key]?.handle !== handle) return false
+    delete places.starting[key]
+  }, true)
+}
+
 /**
  * A conversation STARTED at a place: it belongs there from the first moment,
  * it is the place's own when the place had none, and it keeps its token.
@@ -294,10 +312,18 @@ export function born(
   place: NamedPlace,
   id: string,
   token: string | null,
-  about: BornAbout = {},
+  about: BornAbout & { handle?: string } = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, (places) => belong.born(places, place, id, token, about, now))
+  return change(projectPath, places => {
+    const key = placeKey(place)
+    const pending = places.starting?.[key]
+    if (pending && !about.placeless) {
+      if (about.handle !== pending.handle && (!token || token !== pending.token)) throw new AttachmentConflict()
+      delete places.starting![key]
+    }
+    belong.born(places, place, id, token, about, now)
+  }, true)
 }
 
 /**
@@ -313,7 +339,10 @@ export function assign(
   options: AssignOptions = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, (places) => belong.assign(places, place, id, options, now), true)
+  return change(projectPath, places => {
+    if (places.starting?.[placeKey(place)]) throw new AttachmentConflict()
+    belong.assign(places, place, id, options, now)
+  }, true)
 }
 
 /** A conversation this module did not start, reported by Codex: listed as not yet assigned until somebody says. */
