@@ -65,3 +65,8 @@ Feature: Deliver messages to an idle Codex parent
     Given an idle parent and a sibling waiting for permission
     When Codex reports an interruption during delivery
     Then the module sends no Enter and does not repeat the paste
+
+  @UC-CODEX-7
+  Scenario: An outstanding question narrows the preview across pages
+    Given an idle parent and a sibling waiting for permission
+    Then only the direct answer after a full page of notices is submitted once

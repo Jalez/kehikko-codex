@@ -1,6 +1,6 @@
 import { expect } from 'bun:test'
 import { defineSteps } from 'kehikot-agent-kit/behaviour/gherkin'
-import { agentMessageSchema } from 'kehikot-module-protocol'
+import { LIMITS, agentMessageSchema } from 'kehikot-module-protocol'
 import { DELIVERY_SAFETY_MS, type askHost } from 'kehikot-module-protocol/serve'
 import { Runs, deliveryOf, headless } from '../live.ts'
 import { ID } from '../manifest.ts'
@@ -49,6 +49,7 @@ async function parent(w: CodexWorld) {
   }))
   const workerBatch = [{ ...batch[0]!, id: 3, to: { session: { module: ID, session: sibling } } }]
   let workerReads = 0
+  let filteredClaim: boolean | undefined
   let arrived = false
   let reads = 0
   let durable = true
@@ -60,7 +61,7 @@ async function parent(w: CodexWorld) {
     unread: !arrived ? 0 : token !== live.token ? 1 : reads ? 0 : batch.length,
     you: { module: ID, session: token === live.token ? session : sibling, place: { epic: null, parts: [], kehikko: null } },
   })
-  const ask = (async (method: string, params: { tokens: string[], token: string, unread?: boolean, delivery?: { action: string, ids?: number[], claim?: string } }) => {
+  const ask = (async (method: string, params: { tokens: string[], token: string, unread?: boolean, delivery?: { action: string, ids?: number[], claim?: string, filtered?: true } }) => {
     if (method === 'messages.peek') return { ok: true, data: { reads: params.tokens.map(token => ({ token, ok: true, data: read(token) })) } }
     const data = read(params.token)
     if (durable && params.delivery) {
@@ -70,6 +71,7 @@ async function parent(w: CodexWorld) {
       if (action === 'claim') {
         if (params.token !== live.token) workerReads++
         if (!data.unread || ids?.join(',') !== '1,2') throw new Error('ineligible claim')
+        filteredClaim = params.delivery.filtered
         reads++
         if (reject) signal('PermissionRequest')
         return { ok: true, data: { ...data, delivery: { ...delivery, claim } } }
@@ -77,7 +79,7 @@ async function parent(w: CodexWorld) {
       if (params.delivery.claim !== claim) throw new Error('wrong claim')
       outcomes.push(action)
       if (action === 'rejected') reads--
-      return { ok: true, data: { ...data, messages: [], unread: 0, delivery } }
+      return { ok: true, data: { ...data, messages: [], unread: 0, delivery: { ...delivery, claim } } }
     }
     if (params.unread) {
       if (failRead) throw new Error('before cursor take')
@@ -105,6 +107,7 @@ async function parent(w: CodexWorld) {
     await restarted.look()
     time += DELIVERY_SAFETY_MS
     await restarted.tick([session])
+    expect(filteredClaim).toBeUndefined()
     expect(workerReads).toBe(0)
     expect(reads).toBe(1)
     expect(writes[0]).toContain('Who coordinates?')
@@ -113,6 +116,58 @@ async function parent(w: CodexWorld) {
     expect(logs.join(' ')).not.toContain('UserPromptSubmit')
   }
   return {
+    async beyondPage() {
+      // Exercise the long-asleep selection against a ready terminal without starting a process.
+      const token = live.token!
+      const you = read(token).you
+      const notices = Array.from({ length: 2 * LIMITS.MESSAGES_READ + 11 }, (_, i) => ({
+        ...batch[1]!, id: i + 1, body: 'Module notice', from: { ...batch[1]!.from, session: null },
+      }))
+      const answer = { ...batch[1]!, id: notices.length + 1, body: 'Choose coordinator B' }
+      let pending = [...notices, answer]
+      const pages: number[] = []
+      const claims: unknown[] = []
+      const receipts: string[] = []
+      const transport = (async (_method: string, params: { limit?: number, delivery?: { action: string, after?: number, ids?: number[], filtered?: true, claim?: string } }) => {
+        const request = params.delivery
+        const reply = (messages: typeof pending, unread: number, receipt?: string) =>
+          ({ ok: true, data: { messages, unread, you, delivery: { supported: true, claim: receipt } } })
+        if (!request) return reply(pending.slice(-LIMITS.MESSAGES_READ), pending.length)
+        if (request.action === 'preview') {
+          pages.push(request.after ?? 0)
+          const page = pending.filter(one => one.id > (request.after ?? 0))
+          return reply(page.slice(0, params.limit), page.length)
+        }
+        if (request.action === 'claim') {
+          claims.push(request)
+          if (!request.filtered || request.ids?.join(',') !== String(answer.id)) return reply([], 0)
+          pending = notices
+          return reply([answer], 0, claim)
+        }
+        if (request.claim === claim) receipts.push(request.action)
+        return reply([], 0, claim)
+      }) as unknown as typeof askHost
+      const selected = deliveryOf(runs, undefined, () => {
+        const sessions = runs.deliverySessions()
+        runs.answersOnly.add(token)
+        runs.wakes.state(session, token, time - 1000, undefined)
+        return sessions
+      }, transport, () => time)
+      await selected.look()
+      expect(pages).toEqual([0, LIMITS.MESSAGES_READ])
+      expect(claims).toHaveLength(0)
+      time += 10_000
+      await selected.look()
+      expect(pages).toEqual([0, LIMITS.MESSAGES_READ, 2 * LIMITS.MESSAGES_READ])
+      expect(receipts).toEqual(['submitted'])
+      await selected.tick([session])
+      expect(claims).toEqual([{ action: 'claim', ids: [answer.id], filtered: true }])
+      expect(receipts).toEqual(['submitted'])
+      expect(pending).toEqual(notices)
+      expect(writes[0]).toContain(answer.body)
+      expect(writes[0]).not.toContain('Module notice')
+      expect(writes.slice(1)).toEqual(['\r'])
+    },
     async lost() {
       expect(await loop.look()).toBe(0)
       expect(reads).toBe(0)
@@ -184,6 +239,7 @@ async function parent(w: CodexWorld) {
 export const deliverySteps = defineSteps<CodexWorld>(step => {
   const cases = new WeakMap<CodexWorld, Awaited<ReturnType<typeof parent>>>()
   step('an idle parent and a sibling waiting for permission', async w => { cases.set(w, await parent(w)) })
+  step('only the direct answer after a full page of notices is submitted once', w => cases.get(w)!.beyondPage())
   step('two coordinators write and the knock is lost', w => cases.get(w)!.lost())
   step('the safety check and duplicate knocks submit one batch', w => cases.get(w)!.submitted())
   step('a permission prompt interrupts delivery', w => cases.get(w)!.interrupt('permission'))
