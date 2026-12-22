@@ -26,7 +26,9 @@ framing it: a session belongs to a project, and only a host says which.
 - **Choosing a chat.** When older records list several attached Codex chats, use **Choose a conversation**
   to confirm which one to keep. The others disconnect and their transcripts stay on disk. A changed
   list requires a fresh choice. Opening a chat for inspection, switching terminals or using Codex’s
-  `/resume` does not transfer a different chat’s messages. Chats listed in several spaces without
+  `/resume` does not transfer a different chat’s messages. Codex discards pending context replies
+  when the terminal switches chats and refuses guarded tools while another chat is on screen.
+  Open that chat in its own terminal to use those tools. Chats listed in several spaces without
   a recorded home need an explicit assignment before they can receive a space’s messages.
 - **Starting or connecting another chat.** Use **View** → **Disconnect this conversation** first.
   You can reconnect a saved conversation with `$kehikot-here`. A task started for the space occupies

@@ -528,6 +528,8 @@ export interface Run {
   settled: string | null
   /** A different chat is visible in this PTY. Its doors still carry the original token. */
   switchedTo?: string
+  /** Invalidate pending hook replies even if /resume returns to the original chat. */
+  hookGeneration?: number
   /**
    * Where the project is NOW: what the record is written in, what the lists compare and what a
    * row says. The folder the program was started in until the project's folder is renamed or moved
@@ -1502,6 +1504,13 @@ export class Runs {
     }
   }
 
+  /** A switch away and back invalidates replies even though the token still matches. */
+  private hookCurrent(token: string | null): () => boolean {
+    const run = token ? this.sessions().find(one => !one.ended && one.token === token) : undefined
+    const generation = run?.hookGeneration
+    return () => !run || (!run.ended && !run.switchedTo && run.hookGeneration === generation)
+  }
+
   /** What the kit's guards need of this module: where a token's guards are kept, and context.ts's `guard`. */
   private guardsPort(): GuardsPort<Run, Places, PlacedGuard, GuardAnswer | typeof CLEAR> {
     return {
@@ -1510,18 +1519,20 @@ export class Runs {
       guardsFile: (token, to) => (to === 'read' && !PLACE_TOKEN.test(token) ? null : this.keptGuardsFile(token)),
       readGuards: (file) => readKeptGuards(file),
       writeGuards: (file, guards) => writeKeptGuards(file, guards),
-      guarded: (session, token, input, direct, posting) =>
-        guard(
+      guarded: (session, token, input, direct, posting) => {
+        const current = this.hookCurrent(token)
+        return guard(
           { session, token, input, direct, posting },
           {
             program: this.program,
             startedOf: (one) => this.startedOf(one),
-            host: (asked) => (this.options.place ?? hostPlace)(asked),
+            host: (asked) => current() ? (this.options.place ?? hostPlace)(asked) : Promise.resolve(null),
             keptGuards: (one) => this.keptGuards(one),
-            keepGuards: (one, guards) => this.keepGuards(one, guards),
+            keepGuards: (one, guards) => { if (current()) this.keepGuards(one, guards) },
             ...(this.options.posting ? { posting: this.options.posting } : {}),
           },
-        ),
+        )
+      },
       guardsWhat: 'command',
     }
   }
@@ -2172,8 +2183,11 @@ export class Runs {
     /* A run here whose process starts another conversation (`/clear`, `/resume` in it) follows it now,
        before the conversation is filed and pages are told: from the hook of its own plugin. */
     const run = token && PLACE_TOKEN.test(token) ? [...this.runs.values()].find((one) => one.what === 'session' && !one.ended && one.token === token) : undefined
-    if (run && event === 'SessionStart' && this.program.isId(session) && session !== (run.switchedTo ?? run.settled ?? run.id)) await this.moveTo(run, session).catch(() => {})
-    if (run?.switchedTo) return null
+    const moving = run && event === 'SessionStart' && this.program.isId(session) && session !== (run.switchedTo ?? run.settled ?? run.id)
+      ? this.moveTo(run, session) : null
+    const current = this.hookCurrent(token)
+    if (moving) await moving.catch(() => {})
+    if (!current()) return null
     let addressed: string | null = null
     if (event === 'UserPromptSubmit' && prompt && token && this.program.isId(session)) {
       const project = this.decisionProject(token)
@@ -2193,8 +2207,10 @@ export class Runs {
       {
         program: this.program,
         startedOf: (one) => this.startedOf(one),
+        current,
         host: async (asked) => {
           const answer = await (this.options.place ?? hostPlace)(asked)
+          if (!current()) return null
           if (answer?.messages && token) this.received(token, answer.messages)
           return answer
         },
@@ -2211,6 +2227,7 @@ export class Runs {
         between: this.between,
       },
     )
+    if (!current()) return null
     if (!addressed) return notes
     const additionalContext = [notes?.hookSpecificOutput.additionalContext, addressed].filter(Boolean).join('\n')
     return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }
@@ -2239,7 +2256,12 @@ export class Runs {
    * Null: run it as written — and so on any error.
    */
   async guard(session: string, token: string | null, input: unknown, direct: boolean, posting?: PostingAsked): Promise<GuardAnswer | typeof CLEAR | null | 'unknown'> {
+    // A cached rewrite can embed the launch token without consulting startedOf.
+    const current = this.hookCurrent(token)
+    const refused: GuardAnswer = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Open this conversation in its own terminal to use guarded tools.' } }
+    if (!current()) return refused
     const said = await this.guards.guard(session, token, input, direct, posting)
+    if (!current()) return refused
     /* Asked before a guarded tool runs. A refused one is over already; `unknown` is asked again. */
     if (said !== 'unknown') this.called(token, said && 'hookSpecificOutput' in said && said.hookSpecificOutput.permissionDecision === 'deny' ? 'post' : 'pre')
     return said
@@ -2387,9 +2409,11 @@ export class Runs {
       // Suspend routing before awaiting lineage. Never advertise the new
       // chat on the original viewer or assign it the original token.
       if (said === before && !run.switchedTo) return
+      const generation = (run.hookGeneration ?? 0) + 1
+      run.hookGeneration = generation
       run.switchedTo = said
       const resolved = said === before ? before : await this.program.settled(run.projectPath, said, 0)
-      if (run.ended || run.switchedTo !== said) return
+      if (run.ended || run.hookGeneration !== generation || run.switchedTo !== said) return
       if (resolved === before) delete run.switchedTo
       else {
         run.told = null

@@ -39,7 +39,7 @@ export async function autoFile(projectPath: string, place: NamedPlace, said: str
   if (!read.ok || leftAlone(read.value, said)) return false
   /* What it settles as: a sub-agent's thread (a hook run inside it) is the conversation that spawned it. */
   const session = await needs.program.settled(projectPath, said, 0)
-  if (!session) return false
+  if (!session || needs.current?.() === false) return false
   /* A sub-agent's thread whose conversation is filed already, or kept out: nothing is left to file, nor to wait for. */
   if (session !== said && leftAlone(read.value, session)) return true
   /* One token, one conversation: a conversation cleared into a new one in the same process is filed without it. */
@@ -78,7 +78,7 @@ const ownOfKey = (places: Places, key: string): string | null => (Object.hasOwn(
 
 /** File it now, or a moment later while Codex writes its record of the prompt just sent. */
 async function fileSoon(projectPath: string, place: NamedPlace, session: string, token: string, needs: ContextNeeds, left = FILE_TRIES): Promise<void> {
-  if (await autoFile(projectPath, place, session, token, needs)) return
+  if (await autoFile(projectPath, place, session, token, needs) || needs.current?.() === false) return
   const read = readPlaces(projectPath)
   const entry = read.ok && Object.hasOwn(read.value.sessions, session) ? read.value.sessions[session] : undefined
   if (left <= 1 || !needs.later || (read.ok && homeOf(read.value, session)) || entry?.ignored || entry?.detached) return
@@ -106,7 +106,14 @@ export async function context(asked: { event: string; session: string; token: st
   if (event === 'UserPromptSubmit') await fileSoon(projectPath, started.place, session, token, needs)
   else if (event !== 'PostToolUse') await autoFile(projectPath, started.place, session, token, needs)
 
+  if (needs.current?.() === false) return null
   const { place, key, kehikko, answer, hostDoor } = await contextAt(projectPath, session, started, token, needs)
+  if (needs.current?.() === false) return null
+
+  /* The guards of the modules placed there (protocol 2.61.0), for the shell hook: asked anyway, kept fresh at every prompt. */
+  if (answer) needs.keepGuards?.(token, answer.guards ?? [])
+  /* What the host had for it is handed now; between tool calls it waits for a knock or the minute again. */
+  if (answer) needs.between?.told(token)
 
   /* The words are the protocol's, the same for every agent module; this module only delivers them. */
   const file = needs.toldFile(token)
@@ -146,11 +153,13 @@ export async function context(asked: { event: string; session: string; token: st
   /* A session that outlived a restart of this module (and so of its door, and likely Kehikot's) is told once, at its first prompt after it, that its tools may be gone and how to hand heavy work to the work queue from the shell, when one is provided (restarted.ts, workQueue.ts). Marked at a start too: a session started, resumed or woken now has its tools. */
   const restarted = restartedSince(join(dirname(file), 'boot'), needs.boot ?? BOOT)
   const note = event === 'UserPromptSubmit' && restarted ? restartNote((await needs.workQueue?.().catch(() => null)) ?? null, RECONNECT) : null
+  if (needs.current?.() === false) return null
   let text = notes.text
   if (text === null) return note ? { hookSpecificOutput: { hookEventName: event, additionalContext: note } } : null
   /* Sub-space-driven work (Jalez/kehikko#579): a start names the space's sub-spaces by path and where work that belongs to one goes, the same line in every agent module (`kehikot-agent-kit/serve/sub-spaces`). */
   if (notes.kind === 'start' && place) {
     const subSpaces = subSpacesNote((await needs.spacesTree?.(projectPath).catch(() => null)) ?? null, spaceOf(place), hostDoor)
+    if (needs.current?.() === false) return null
     if (subSpaces) text = `${text}\n${subSpaces}`
   }
   if (notes.kind === 'start') {
@@ -184,10 +193,6 @@ async function contextAt(projectPath: string, session: string, started: Started,
   const kehikko = place?.kehikko && 'key' in place.kehikko ? place.kehikko.key : null
   const answer = place ? await needs.host({ projectPath, projectId: started.projectId, token, kehikko, messages: true, notices: true }).catch(() => null) : null
   const hostDoor = answer?.doors.find((door) => door.module === 'kehikko')?.name ?? null
-  /* The guards of the modules placed there (protocol 2.61.0), for the shell hook: asked anyway, kept fresh at every prompt. */
-  if (answer) needs.keepGuards?.(token, answer.guards ?? [])
-  /* What the host had for it is handed now; between tool calls it waits for a knock or the minute again. */
-  if (answer) needs.between?.told(token)
   return { place, key, kehikko, answer, hostDoor }
 }
 
@@ -230,6 +235,7 @@ async function subagentContext(session: string, token: string, needs: ContextNee
   if (!where) return null
   const { projectPath, started, place, kehikko } = where
   const answer = await needs.host({ projectPath, projectId: started.projectId, token, kehikko, messages: false, notices: true }).catch(() => null)
+  if (needs.current?.() === false) return null
   if (answer) needs.keepGuards?.(token, answer.guards ?? [])
   const unread = place.kehikko && !kehikko
   const kit = needs.kitOf?.(token) ?? null

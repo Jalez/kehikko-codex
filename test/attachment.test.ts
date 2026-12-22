@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { CodexWorld } from '../behaviour/world.ts'
 import { answer } from '../doors.ts'
-import { freshToken } from '../doorConfig.ts'
+import { freshToken, type HostPlace } from '../doorConfig.ts'
 import { Runs, TICKET, headless, placeEntryFor } from '../live.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, learnSession, recordFile } from '../program.ts'
@@ -14,7 +14,7 @@ import { change } from '../recordStorage.ts'
 const root = { epic: null, parts: [], kehikko: { key: 'k1a2b3c4' } }
 const second = { ...root, kehikko: { key: 'k2a2b3c4' } }
 
-function adapter(world: CodexWorld, failFirst = false) {
+function adapter(world: CodexWorld, failFirst = false, place: () => Promise<HostPlace | null> = async () => null) {
   const commands: string[][] = []
   const runs = new Runs({
     program: { ...PROGRAM, active: async () => ({ known: true, active: [] }) },
@@ -23,7 +23,7 @@ function adapter(world: CodexWorld, failFirst = false) {
       if (failFirst && commands.length === 1) throw new Error('spawn failed')
       return { pid: 0, write() {}, resize() {}, kill() {}, onData() {}, onExit() {} }
     },
-    port: () => 9, doors: async () => [], place: async () => null,
+    port: () => 9, doors: async () => [], place,
     screen: headless, every: null, watchEvery: null, meterEvery: null, log() {},
   })
   const open = (place = root, session: string | null = null) =>
@@ -356,5 +356,48 @@ test('concurrent windows repair a recorded thread once and restart on its actual
     one.state = 'working'
     expect(runs.activity(world.project).find(row => row.session === parent)?.place?.space).toEqual([])
     expect(adapter(world).runs.placeOf(token, world.project)?.conversation).toBe(parent)
+  } finally { flushRecord(); await world.end() }
+})
+
+test('a terminal switch blocks cached queue rewrites and invalidates outstanding hooks even after switching back', async () => {
+  const world = new CodexWorld()
+  try {
+    const a = world.conversation('Original')
+    const b = world.conversation('Another')
+    const token = freshToken()
+    expect(born(world.project, root, a, token).ok).toBe(true)
+    const host: HostPlace = {
+      doors: [], modules: [], absent: [], everywhere: null, messages: null, messagesMore: 0,
+      guards: [{ module: 'kehikot.queue', name: 'Queue', guard: {
+        id: 'tests', tool: 'shell', match: { commands: ['bun test'] }, action: 'rewrite', rewrite: 'queue {command}', why: 'Queue tests.',
+      } }],
+    }
+    const waiting = Promise.withResolvers<void>()
+    const late = Promise.withResolvers<HostPlace>()
+    let delay = false
+    const { runs, open } = adapter(world, false, async () => {
+      if (!delay) return host
+      waiting.resolve()
+      return late.promise
+    })
+    const run = await open()
+    if ('code' in run) throw new Error(run.why)
+    const guard = (id: string) => runs.guard(id, token, { tool_name: 'Bash', tool_input: { command: 'bun test' } }, false)
+    const denied = { hookSpecificOutput: { permissionDecision: 'deny' } }
+    expect(JSON.stringify(await guard(a))).toContain(`KEHIKOT_PLACE=${token}`)
+    delay = true
+    const context = runs.context('SessionStart', a, token)
+    await waiting.promise
+    const pending = guard(a)
+    await runs.context('SessionStart', b, token)
+    expect(await guard(b)).toMatchObject(denied)
+    expect(await pending).toMatchObject(denied)
+    delay = false
+    await runs.context('SessionStart', a, token)
+    const told = readFileSync(runs.toldFileOf(token), 'utf8')
+    late.resolve({ ...host, guards: [] })
+    expect(await context).toBeNull()
+    expect(readFileSync(runs.toldFileOf(token), 'utf8')).toBe(told)
+    expect(JSON.stringify(await guard(a))).toContain(`KEHIKOT_PLACE=${token}`)
   } finally { flushRecord(); await world.end() }
 })
