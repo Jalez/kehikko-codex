@@ -320,7 +320,10 @@ test('switching a terminal to a different real conversation cannot transfer a to
     const run = await open()
     if ('code' in run) throw new Error(run.why)
     await runs.context('SessionStart', b, token)
-    expect(run.settled).toBe(b)
+    expect(run.settled).toBe(a)
+    expect(runs.sessionOf(a)).toBe(a)
+    expect(runs.find(b)).toBeNull()
+    expect(await open(second, b)).toHaveProperty('code')
     expect(runs.placeOf(token, path)).toBeNull()
     expect(runs.deliverySessions().some(row => row.key === b)).toBe(false)
     expect(await open()).toHaveProperty('code')
@@ -331,5 +334,27 @@ test('switching a terminal to a different real conversation cannot transfer a to
     expect(homeOf(read.value, a)).toBe(placeKey(root))
     expect(homeOf(read.value, b)).toBe(placeKey(auth))
     expect(adapter(world).runs.placeOf(token, path)?.conversation).toBe(a)
+    await runs.context('SessionStart', a, token)
+    expect(runs.placeOf(token, path)?.conversation).toBe(a)
+  } finally { flushRecord(); await world.end() }
+})
+
+test('concurrent windows repair a recorded thread once and restart on its actual parent', async () => {
+  const world = new CodexWorld()
+  try {
+    const parent = world.conversation('Parent')
+    const thread = await legacyThread(world, parent)
+    const token = freshToken()
+    expect(born(world.project, root, thread, token).ok).toBe(true)
+    const { runs, commands, open } = adapter(world)
+    const [one, two] = await Promise.all([open(), open(second)])
+    if ('code' in one) throw new Error(one.why)
+    expect(two).toBe(one)
+    expect(commands).toHaveLength(1)
+    expect(commands[0]?.slice(0, 2)).toEqual(['resume', parent])
+    expect(runs.placeOf(token, world.project)?.conversation).toBe(parent)
+    one.state = 'working'
+    expect(runs.activity(world.project).find(row => row.session === parent)?.place?.space).toEqual([])
+    expect(adapter(world).runs.placeOf(token, world.project)?.conversation).toBe(parent)
   } finally { flushRecord(); await world.end() }
 })
