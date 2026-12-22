@@ -72,3 +72,8 @@ Run `bun test` as in module CI. Each scenario below names a journey in its linke
 ## UC-CODEX-12 [Retry a failed installation](../behaviour/program.feature)
 
 - Inspect a failed installation and retry
+
+## UC-CODEX-13 [Answer a specific decision](../behaviour/decisions.feature)
+
+- Keep separate questions open across unrelated prompts, wake-ups and restarts.
+- Reply in chat or the Inbox, cancel a question or confirm which later question replaces it.

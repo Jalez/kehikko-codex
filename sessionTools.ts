@@ -241,7 +241,7 @@ export async function mcp(rpc: Rpc, token: string | null = null): Promise<Reply>
     try {
       const name = String(rpc.params?.name ?? '')
       /* send_message and read_messages: a thin adapter over the host's messages (protocol 2.41.0). */
-      const messaged = await answerMessageTool(name, rpc.params?.arguments ?? {}, { module: ID, token, act, adopt: ADOPT })
+      const messaged = await answerMessageTool(name, rpc.params?.arguments ?? {}, { module: ID, token, act, adopt: ADOPT, onRead: (key, data) => theRuns().received(key, data.messages) })
       if (messaged) return text(messaged.text, messaged.isError)
       if (name === 'tell_finished') return text(await tellFinished(rpc.params?.arguments ?? {}, token))
       return text(await call(name, rpc.params?.arguments ?? {}))
