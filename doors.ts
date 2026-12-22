@@ -304,7 +304,9 @@ export async function answer(
     if (!PROGRAM.isId(id)) return bad('that is not a session id')
     if (!place) return bad('that is not a place')
     const names = (typeof body?.names === 'object' && body.names !== null ? body.names : {}) as { kehikko?: unknown }
-    const written = assign(typeof body?.projectPath === 'string' ? body.projectPath : null, { ...place, ...(typeof names.kehikko === 'string' ? { kehikkoName: names.kehikko.slice(0, 120) } : {}) }, id, { own: body?.own === true })
+    const replace = body?.replace
+    if (replace !== undefined && (!Array.isArray(replace) || body?.own !== true || !replace.every((one) => typeof one === 'string' && PROGRAM.isId(one)))) return bad('Invalid conversations to replace.')
+    const written = assign(typeof body?.projectPath === 'string' ? body.projectPath : null, { ...place, ...(typeof names.kehikko === 'string' ? { kehikkoName: names.kehikko.slice(0, 120) } : {}) }, id, { own: body?.own === true, ...(replace ? { replace } : {}) })
     if (written.ok) theRuns().recorded()
     return written.ok ? ok({ ok: true }) : bad(written.error)
   }
@@ -351,6 +353,7 @@ export async function answer(
     const key = typeof body?.key === 'string' ? body.key : ''
     if (!PROGRAM.isId(id)) return bad('that is not a session id')
     const written = detach(typeof body?.projectPath === 'string' ? body.projectPath : null, key, id)
+    if (written.ok) theRuns().recorded()
     return written.ok ? ok({ ok: true }) : bad(written.error)
   }
 

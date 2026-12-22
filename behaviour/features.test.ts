@@ -1,3 +1,4 @@
+import { deliverySteps } from './delivery-steps.ts'
 import { describe, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -30,7 +31,7 @@ const features = readdirSync(import.meta.dir)
 
 /* Three worlds, one binding: every sentence of every feature has one definition, of whichever world plays it. */
 type World = CodexWorld | SecurityWorld | ProgramWorld
-const steps = [...placesSteps<CodexWorld>(), ...decisionSteps, ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
+const steps = [...placesSteps<CodexWorld>(), ...decisionSteps, ...deliverySteps, ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
 const catalogue = readFileSync(join(import.meta.dir, '../docs/use-cases.md'), 'utf8')
 const known = Array.from(catalogue.matchAll(/^## (UC-[A-Z0-9-]+) /gm), match => match[1]!)
 runFeatures<World>({ features, steps, useCases: { known, uncovered: [] }, world: async () => new CodexWorld(), worlds: { program: async () => new ProgramWorld(), security: async () => new SecurityWorld() }, runner: { describe, test } })

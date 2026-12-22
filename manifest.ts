@@ -19,12 +19,12 @@ import intro from './intro.json'
 
 /** "How to use" (protocol 2.52.0). Each string one line of plain text. */
 export const HELP = {
-  summary: 'A terminal holding the Codex session that belongs to the place you are on: this project, the space you are in and this kehikko.',
+  summary: 'A terminal for the Codex conversation attached to this project space.',
   sections: [
     {
       title: 'What it shows',
       points: [
-        'Codex itself, in a terminal, for the place on screen: the project, the space picked in the bar and this kehikko.',
+        'All windows and kehikkos showing the same project space share one attached Codex conversation.',
         'The footer says what the conversation is doing (Working, Needs you or Finished), how full its context is, and holds Compact and Clear.',
         'In a container too small for a terminal, a tile: a ring for what the session is doing, and its title. Press it to see the session large; Answer replies to a waiting question in your words.',
         'A new conversation it starts for a place becomes that place’s own by itself once you say something in it, at any size, the tile included. A bar says so while nothing is connected yet.',
@@ -33,8 +33,8 @@ export const HELP = {
     {
       title: 'How to use it',
       points: [
-        'Type in the session as you would anywhere. Pick another space or another kehikko, and the session kept for that place opens.',
-        'The Conversation chooser in the View menu lists this kehikko’s own conversation and the others here, with what each is doing; choose one to resume it, or New conversation, or Disconnect this conversation.',
+        'Pick another space to open its conversation. If several older chats are attached, choose which one to keep. Their histories are preserved.',
+        'To start another chat, open View and choose Disconnect this conversation first.',
         'Type $kehikot-here only in a conversation started elsewhere (a terminal, a background job) to connect it to the kehikko on screen. Copy $kehikot-here, in the footer, copies it for you.',
         'When a session asks you something, or a turn ended, Kehikot’s Inbox tells you. Go to it there brings you to the conversation, at the question where it can; answer it in the session.',
         'The module’s settings in Kehikot hold its choices, such as resuming conversations that a restart cut off.',
@@ -131,11 +131,11 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   /* The format of `.kehikot/codex/places.json`. Raise it only in the release
      that first writes data an older release cannot read. */
   dataVersion: 1,
-  summary: 'A terminal holding the Codex session that belongs to this space and this kehikko.',
+  summary: 'A terminal for the Codex conversation attached to this space.',
   tags: ['agents', 'code'],
   guidance:
-    'A person on this canvas has a Codex CLI session open in a terminal, kept for exactly the space and the '
-    + 'kehikko in front of them. It is theirs: they type in it, and nothing here lets you type into it, '
+    'Each project space, including Root, can have one attached Codex conversation across all '
+    + 'kehikkos. The person controls the terminal. Nothing here lets you type into it, '
     + 'start one or end one. Call `sessions` with the project path to see which sessions belong to which place — '
     + 'their first prompt, when each was last active, and whether a running one is working, waiting for its person '
     + 'or finished — before starting work that one of them may already hold. Call `sessions` with `place` to be told '

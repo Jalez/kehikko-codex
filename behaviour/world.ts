@@ -1,26 +1,26 @@
 import { randomUUID } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
 import type { PlacesWorld } from 'kehikot-agent-kit/behaviour/places-steps'
 
 import { answer, type Listing } from '../doors.ts'
-import { here, type HereNeeds } from '../here.ts'
+import { change } from '../recordStorage.ts'
 import { Runs, TICKET, headless } from '../live.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, recordFile, sessionsRoot, type Active, type Program } from '../program.ts'
-import { born, markSession, markSessions, readPlaces } from '../record.ts'
+import { born, markSession, markSessions } from '../record.ts'
 import { decide } from '../src/view/places.ts'
 
 /**
  * The world of one scenario of `one-conversation.feature`: the real module — its doors (`answer`), its record, its
- * `$kehikot-here` (`here`), its listing and what its page decides to open — with the stand-in `codex`
+ * listing and what its page decides to open — with the stand-in `codex`
  * (`test/stand-in/codex`) on PATH and a temporary project. A conversation's record in Codex's own folder is written
  * where the program writes it (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`), as it does once a
  * conversation is spoken to. Conversations are named by title in the sentences; this keeps which id each title is.
  *
- * What starts a run is what `startTask` writes once Root's start reached the host door (`born` with the task), and a
+ * A legacy fixture adds a second chat directly to a temporary record. A
  * turn's end is what the module's hooks write (`markSession`: the state and the working mark).
  *
  * Delete archives the saved session through the stand-in's `codex archive`, so the program's record of it is moved
@@ -39,8 +39,6 @@ export class CodexWorld implements PlacesWorld {
   private n = 0
   readonly project: string
   private readonly runs: Runs
-  private readonly running: Active[]
-  private readonly program_: Program
 
   constructor() {
     this.project = this.dir('project')
@@ -57,9 +55,7 @@ export class CodexWorld implements PlacesWorld {
     })
     const running: Active[] = []
     const program: Program = { ...PROGRAM, active: async () => ({ known: true, active: running }) }
-    this.running = running
     this.runs = new Runs({ program, spawn: () => { throw new Error('nothing is started here') }, screen: headless, every: null, watchEvery: null })
-    this.program_ = program
   }
 
   private dir(what: string): string {
@@ -117,40 +113,27 @@ export class CodexWorld implements PlacesWorld {
     this.must(born(this.project, this.place(space), this.conversation(title), null, { label: title }))
   }
 
+  // These scenarios start with records from before the single attachment rule.
+  // Normal writes now reject a second conversation, including an active task.
+  private legacy(space: string, title: string, task: boolean): void {
+    const id = this.conversation(title)
+    const key = this.key(space)
+    this.must(change(this.project, record => {
+      record.sessions[id] = { added: new Date().toISOString(), label: title, lastActive: null, home: key, ...(task ? { task: true as const, title } : {}) }
+      record.places[key]!.sessions.push(id)
+    }))
+  }
+
   async rootStartsRun(space: string, title: string): Promise<void> {
-    this.must(born(this.project, this.place(space), this.conversation(title), null, { label: title, title, task: true }))
+    this.legacy(space, title, true)
   }
 
   async connectsHere(space: string, title: string): Promise<void> {
-    const id = this.conversation(title)
-    this.running.push({ session: id, kind: 'interactive', called: 'interactive', handle: null, pid: 4000 + this.n, cwd: this.project, startedAt: 1, name: title })
-    const page = `page-${this.n}-behaviour`
-    this.runs.feeds(page)
-    this.runs.show(page, { projectPath: this.project, key: this.key(space), place: this.place(space), onScreen: true })
-    const needs: HereNeeds = {
-      program: this.program_,
-      showingIn: (path) => this.runs.showingIn(path),
-      knownProjects: () => [this.project],
-      hostHas: async (folder) => folder === this.project,
-      told: (path, assigned) => this.runs.told(path, assigned),
-    }
-    const said = await here(id, '', needs)
-    if (!this.listedNow(space).includes(id)) throw new Error(`$kehikot-here did not connect it: ${said}`)
-    this.running.splice(this.running.findIndex((one) => one.session === id), 1)
-  }
-
-  private listedNow(space: string): string[] {
-    const read = readPlaces(this.project)
-    if (!read.ok) throw new Error(read.error)
-    return read.value.places[this.key(space)]?.sessions ?? []
+    this.legacy(space, title, false)
   }
 
   async leftAsLastOpen(space: string, title: string): Promise<void> {
-    /* The file as a release before this one wrote it: the conversation the place last had open, named as such. */
-    const file = join(this.project, '.kehikot', 'codex', 'places.json')
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as { places: Record<string, { current?: string }> }
-    raw.places[this.key(space)]!.current = this.id(title)
-    writeFileSync(file, JSON.stringify(raw, null, 2))
+    this.must(change(this.project, record => { record.places[this.key(space)]!.current = this.id(title) }))
   }
 
   async turnEnds(title: string, how: 'done' | 'needs-you'): Promise<void> {
@@ -190,7 +173,9 @@ export class CodexWorld implements PlacesWorld {
   }
 
   async opens(space: string): Promise<string> {
-    const step = decide(await this.listing(space))
+    const listing = await this.listing(space)
+    const step = decide(listing)
+    if (step.do === 'open' && !step.session && (listing.attached?.length ?? 0) > 1) return 'Choose a conversation'
     if (step.do !== 'open') throw new Error(`the place would ${step.do} the program, not open a conversation`)
     return this.title(step.session)
   }

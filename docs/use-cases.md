@@ -8,8 +8,8 @@ Run `bun test` as in module CI. Each scenario below names a journey in its linke
 
 ## UC-CODEX-1 [One conversation per space](../behaviour/one-conversation.feature)
 
-- A space opens its own conversation, not the run Root started there
-- A space opens its own conversation, whatever an older release left as its last open
+- A legacy run and a personal conversation need an explicit choice
+- A legacy last open cannot decide which conversation to keep
 - A run that ends done leaves the space by itself, and is not said in the Inbox
 - A run waiting for the person stays until it is answered
 - Another conversation of the space is said in the Inbox, and deleted after one question

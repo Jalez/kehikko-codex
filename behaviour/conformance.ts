@@ -148,7 +148,7 @@ export const conformanceSteps = agentConformanceSteps(async () => {
     project,
     adopt: async () => ({ said: await here(OUTSIDE, '', needs), conversation: OUTSIDE }),
     launched: async (host) => {
-      assign(project, WRITING, LAUNCHED, { own: false })
+      assign(project, { ...WRITING, epic: 'launched' }, LAUNCHED, { own: false })
       const token = tokenFor(project, LAUNCHED, freshToken)!
       host.issued.set(token, { module: ID, project })
       return { token }
@@ -157,7 +157,7 @@ export const conformanceSteps = agentConformanceSteps(async () => {
        timer, with one own idle session and no message waiting; after its first look, the host is asked no more. */
     idle: async (host) => {
       const id = '66666666-6666-4666-8666-666666666666'
-      assign(project, WRITING, id, { own: false })
+      assign(project, { ...WRITING, epic: 'idle' }, id, { own: false })
       const token = tokenFor(project, id, freshToken)!
       host.issued.set(token, { module: ID, project })
       const delivery = deliveryOf(runs, () => {}, () => [{ key: id, token, own: true, state: 'idle', wake: true, act: false }])

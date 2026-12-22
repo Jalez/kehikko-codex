@@ -1,6 +1,7 @@
+import { reserveStart as reserve, releaseStart as release } from 'kehikot-agent-kit/record/attachment'
 import { pendingDecisions, readDecisions } from 'kehikot-agent-kit/run/decisions'
 import { type SpaceStep } from './spaces.ts'
-import { belonging, beside, isDetached, type AssignOptions, type BornAbout } from 'kehikot-agent-kit/record/belong'
+import { AttachmentConflict, assertAvailable, attachedIds, belonging, beside, isDetached, type AssignOptions, type BornAbout } from 'kehikot-agent-kit/record/belong'
 import { currentAt, listedAt } from 'kehikot-agent-kit/record/reads'
 import { restartOf } from 'kehikot-agent-kit/record/restart'
 import { isCleared } from 'kehikot-agent-kit/record/runs'
@@ -44,13 +45,15 @@ export function attach(
 ): Result<Places> {
   return change(projectPath, (places) => {
     const key = placeKey(place)
+    if (isDetached(places, id)) return false
+    assertAvailable(places, key, id)
     const was = Object.hasOwn(places.places, key) ? places.places[key] : undefined
     places.places[key] = {
       epic: place.epic,
       parts: sortedParts(place.parts),
       kehikko: beside(place.kehikko, place.kehikkoName ?? was?.kehikko?.name ?? '', place.kehikkoId ?? was?.kehikko?.id),
       sessions: was?.sessions.includes(id) ? was.sessions : [...(was?.sessions ?? []), id],
-      /* What was opened here last is what opens here next. */
+      /* Viewing history only. */
       current: id,
       /* Viewing a conversation here does not make it the place's own: that is a person's say (`assign`). */
       ...(was?.own ? { own: was.own } : {}),
@@ -78,35 +81,38 @@ export function rekey(
 }
 
 /**
- * A conversation that Codex carried on under a new id: wherever `from`
- * is listed, `to` takes its place — in the same position, and as the place's
- * current one where `from` was. `from` was a step behind the conversation and
- * opening it again would start another copy of an old point in it, so it is
- * not kept beside `to`. Its entry in `sessions` stays, as every entry does.
+ * Repair an old subagent id to the top-level transcript confirmed by Codex.
+ * Recheck ownership in the write itself, after the asynchronous transcript lookup.
+ * A terminal switching to another chat is never evidence of this relationship.
  */
-export function follow(projectPath: string | null | undefined, from: string, to: string, about: { label?: string; lastActive?: number } = {}): Result<Places> {
+export function follow(projectPath: string | null | undefined, from: string, to: string, about: { label?: string; lastActive?: number; expectedHome?: string | null } = {}): Result<Places> {
   if (from === to) return readPlaces(projectPath)
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  if (!Object.values(read.value.places).some((entry) => entry.sessions.includes(from))) {
-    /* Disconnected: listed nowhere, and the conversation goes on disconnected under `to`. */
-    return isDetached(read.value, from) ? stayDetached(projectPath, from, to) : read
-  }
   return change(projectPath, (places) => {
-    let moved = false
-    for (const entry of Object.values(places.places)) {
+    const home = homeOf(places, from)
+    const was = places.sessions[from]
+    const target = places.sessions[to]
+    if (!home || (about.expectedHome !== undefined && home !== about.expectedHome)
+      || unavailable(places, from) || places.starting?.[home]
+      || listedAt(places, to).length || target?.home || target?.detached || target?.ignored || target?.cleared
+      || (target?.token && target.token !== was?.token)) throw new AttachmentConflict()
+
+    for (const [key, entry] of Object.entries(places.places)) {
       if (!entry.sessions.includes(from)) continue
-      moved = true
-      entry.sessions = [...new Set(entry.sessions.map((one) => (one === from ? to : one)))]
-      if (entry.current === from) entry.current = to
-      if (entry.own === from) entry.own = to
+      if (key === home) {
+        entry.sessions = entry.sessions.map(id => id === from ? to : id)
+        if (entry.current === from) entry.current = to
+        if (entry.own === from) entry.own = to
+      } else {
+        entry.sessions = entry.sessions.filter(id => id !== from)
+        if (entry.current === from) delete entry.current
+        if (entry.own === from) delete entry.own
+      }
     }
-    if (!moved) return false
-    const was = Object.hasOwn(places.sessions, from) ? places.sessions[from] : undefined
     describe(places, to, { label: about.label || was?.label, lastActive: about.lastActive })
     /* The conversation goes on under `to`: where it belongs and its token go with it. */
     const now = places.sessions[to]!
-    if (was?.home && !now.home) now.home = was.home
+    now.home = home
+    if (was?.kept) now.kept = true
     if (was?.token && !now.token) now.token = was.token
     if (was?.step && !now.step) now.step = was.step
     /* A copy of a conversation that only read still only reads (protocol 2.126.0). */
@@ -124,51 +130,13 @@ export function follow(projectPath: string | null | undefined, from: string, to:
       delete was.decision
       delete was.decisions
     }
-    /* One token, one conversation: the step behind it gives it up. */
-    if (was?.token && now.token === was.token) delete was.token
-  })
-}
-
-/**
- * A disconnected conversation that goes on under a new id (carried on, `/clear`, `/resume`) stays
- * disconnected: `to` is marked as `from` was, unless somebody already said where `to` belongs.
- * Nothing is written when `from` is not disconnected.
- */
-export function stayDetached(projectPath: string | null | undefined, from: string, to: string): Result<Places> {
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  if (from === to || !isDetached(read.value, from)) return read
-  const had = Object.hasOwn(read.value.sessions, to) ? read.value.sessions[to] : undefined
-  if (had?.home || had?.detached) return read
-  return change(projectPath, (places) => {
-    const was = places.sessions[from]!
-    describe(places, to, { label: was.label })
-    places.sessions[to]!.detached = was.detached
-    if (was.token && !places.sessions[to]!.token) {
-      places.sessions[to]!.token = was.token
-      delete was.token
-    }
-  })
-}
-
-/**
- * The token goes with the process: a conversation switched to under a running one (`/clear`, `/resume` of
- * another) takes the token of the one it left, unless it has its own, so the place a token names after the
- * run ends is the conversation it ran last — the one its Inbox items named. One token, one conversation:
- * `from` gives it up. Carried on (`follow`) and disconnected (`stayDetached`) hand it over the same way.
- * Nothing is written when there is nothing to hand.
- */
-export function passToken(projectPath: string | null | undefined, from: string, to: string): Result<Places> {
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  const sessions = read.value.sessions
-  const was = Object.hasOwn(sessions, from) ? sessions[from] : undefined
-  const now = Object.hasOwn(sessions, to) ? sessions[to] : undefined
-  if (from === to || !was?.token || !now || now.token) return read
-  return change(projectPath, (places) => {
-    places.sessions[to]!.token = places.sessions[from]!.token
-    delete places.sessions[from]!.token
-  })
+    // Retire the obsolete id so a delayed hook cannot file it again.
+    if (!was) describe(places, from, {})
+    const retired = places.sessions[from]!
+    delete retired.home
+    delete retired.token
+    retired.detached = new Date().toISOString()
+  }, true)
 }
 
 /* ------------------------------------------------------------------------ *
@@ -178,8 +146,7 @@ export function passToken(projectPath: string | null | undefined, from: string, 
 /**
  * The place a conversation belongs to, as the record says — or null. A file
  * written before `home` existed says it too, when it can be read as a fact:
- * the one place that lists the conversation, or, of several, the one place
- * that has it as its last open. Anything else is not assigned: never guessed.
+ * the one place that lists the conversation. Viewing a chat cannot resolve multiple listings.
  * One a person disconnected (`detached`) and nobody assigned since belongs
  * nowhere: no listing is read for it.
  */
@@ -194,8 +161,7 @@ export function homeOf(places: Places, id: string): string | null {
   /* The places that list it, from the record's index (`listedAt`): never a scan of every place for every conversation. */
   const listing = listedAt(places, id)
   if (listing.length === 1) return listing[0]!
-  const current = listing.filter((key) => places.places[key]!.current === id)
-  return current.length === 1 ? current[0]! : null
+  return null
 }
 
 /**
@@ -211,12 +177,27 @@ export function placeAt(places: Places | null | undefined, key: string): (Omit<P
   return { ...place, kehikko: besideOf(entry?.kehikko) }
 }
 
-/** A place's own conversation: the one it says, or — in a file from before `own` — its last open. */
+// History can outlive an attachment. Only the sole attached conversation
+// may represent the space to the host, even while another terminal is visible.
+export function unavailable(places: Places, id: string, fallback?: string): boolean {
+  if (isDetached(places, id) || isCleared(places, id)) return true
+  const home = homeOf(places, id)
+  if (home) {
+    const ids = attachedIds(places, home)
+    return ids.length !== 1 || ids[0] !== id
+  }
+  if (listedAt(places, id).length || places.sessions[id]?.ignored) return true
+  // The launch handle can ask for its startup context. A real id must
+  // have been filed successfully before it can speak for this space.
+  return !fallback || places.starting?.[fallback]?.handle !== id
+}
+
+/** A historical own pointer is used for display and deletion protection only. */
 export function ownOf(places: Places, key: string): string | null {
   const entry = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-  if (entry?.own) return entry.own
-  /* A task started with no place that was opened here last is not the place's own (Jalez/kehikko#827). */
-  return entry?.current && !isPlaceless(places, entry.current) ? entry.current : null
+  const ids = attachedIds(places, key)
+  if (entry?.own && ids.includes(entry.own)) return entry.own
+  return ids.length === 1 && !places.sessions[ids[0]!]?.task ? ids[0]! : null
 }
 
 /**
@@ -272,6 +253,16 @@ export { isDetached }
 /** Whether a run left its place's list once it ended done, and is not working again (the agent kit's). */
 export { isCleared }
 
+// Codex chooses the actual conversation id. Keep its temporary handle out
+// of history, but reserve the space durably before launching the terminal.
+export function reserveStart(project: string, key: string, handle: string, token: string | null): Result<Places> {
+  return change(project, places => reserve(places, key, handle, token), true)
+}
+
+export function releaseStart(project: string, key: string, handle: string): Result<Places> {
+  return change(project, places => release(places, key, handle), true)
+}
+
 /**
  * A conversation STARTED at a place: it belongs there from the first moment,
  * it is the place's own when the place had none, and it keeps its token.
@@ -284,7 +275,10 @@ export function born(
   about: BornAbout = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, (places) => belong.born(places, place, id, token, about, now))
+  return change(projectPath, places => {
+    if (isDetached(places, id)) return false
+    belong.born(places, place, id, token, about, now)
+  }, true)
 }
 
 /**
@@ -300,7 +294,7 @@ export function assign(
   options: AssignOptions = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, (places) => belong.assign(places, place, id, options, now))
+  return change(projectPath, places => belong.assign(places, place, id, options, now), true)
 }
 
 /** A conversation this module did not start, reported by Codex: listed as not yet assigned until somebody says. */
@@ -339,12 +333,13 @@ export function tokenFor(projectPath: string | null | undefined, id: string, fre
  */
 export function detach(projectPath: string | null | undefined, key: string, id: string): Result<Places> {
   if (!readPlaceKey(key)) return { ok: false, error: 'That is not a place this module wrote.' }
-  return disconnect(projectPath, id)
+  return disconnect(projectPath, id, Date.now(), key)
 }
 
 /** What `detach` does, for a conversation whatever place it is on: off every list, no home, `detached`. */
-export function disconnect(projectPath: string | null | undefined, id: string, now = Date.now()): Result<Places> {
+export function disconnect(projectPath: string | null | undefined, id: string, now = Date.now(), expectedKey?: string): Result<Places> {
   return change(projectPath, (places) => {
+    if (expectedKey && !attachedIds(places, expectedKey).includes(id)) throw new AttachmentConflict()
     for (const entry of Object.values(places.places)) {
       entry.sessions = entry.sessions.filter((one) => one !== id)
       if (entry.current === id) delete entry.current
@@ -354,7 +349,7 @@ export function disconnect(projectPath: string | null | undefined, id: string, n
     const session = places.sessions[id]!
     delete session.home
     session.detached = new Date(now).toISOString()
-  })
+  }, true)
 }
 
 /**
@@ -398,6 +393,8 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.step ? { step: was.step } : {}),
     ...(was?.prepare ? { prepare: true as const } : {}),
     ...(was?.task ? { task: true as const } : {}),
+    ...(was?.kept ? { kept: true as const } : {}),
+    ...(was?.cleared ? { cleared: was.cleared } : {}),
     ...(was?.title ? { title: was.title } : {}),
     ...(was?.folder ? { folder: was.folder } : {}),
   }

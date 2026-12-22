@@ -19,31 +19,21 @@ framing it: a session belongs to a project, and only a host says which.
 
 ## What it does
 
-- **A session per place.** A place is project + space + kehikko (a space is what was an epic and its parts; the older words are still read). Opening the
-  module there shows Codex's own UI in a terminal: the place's conversation, resumed by id
-  (`codex resume <id>`), or a new one. The conversation chooser lists this kehikko's conversations; Codex's
-  own `/resume` and `/clear` work in it, and the record follows (the session's own hooks name the
-  conversation it is on).
-- **One conversation chooser.** The View menu holds one chooser, labelled with the conversation on
-  screen ("Conversation: Fix login bug"): this kehikko's own under "This kehikko’s conversation", the
-  other conversations here under "Other conversations here", each with what it is doing in words
-  (working, needs you, finished, idle), when it was last active and "(running elsewhere)" when another
-  process has it (protocol 2.68.0 option headings and second lines; an older app shows the titles
-  alone). Then "New conversation" and "Disconnect this conversation". Nothing from another place, and
-  no Go menu: nothing here is a jump. Disconnect takes the one on screen off this kehikko; it is kept,
-  not ended, and a line says that typing `$kehikot-here` in it connects it again. Not confirmed, and no agent
-  may press any of these. A disconnected conversation is
-  off every place and stays off until a person connects it again: reopening it, its run going on, or
-  Codex carrying it on under a new id does not put it back. `$kehikot-here off`, typed in it, does
-  the same for a conversation no container has on screen.
-- **One conversation per space.** A space opens its **own** conversation, and never another (the agent kit's
-  `page/open-step`): not the one last open there, and never a run Root started in it. Runs are listed at their space
-  while they work and leave it by themselves once they end done and idle; their saved sessions are kept
-  (`record/runs`). When a space holds other conversations that will not leave by themselves, the module says so in the
-  Inbox — each by title, what it is doing and when it was last active — and a strip above the conversation lists them
-  with a **Delete** beside each. Delete asks once and names what is lost; it is refused while that conversation is
-  working or waiting for you, and for the space's own. Codex deletes no saved session from its command line, but
-  `codex archive <session>` archives one: Delete runs it, and says where the rollout file is now.
+- **One Codex chat per project and space.** This includes Root. Windows and kehikkos showing the
+  same space share one terminal, even before the first prompt. After a restart Codex resumes the
+  recorded chat by ID. If the transcript is missing, the module keeps the attachment and reports
+  the failure. Other agent modules have independent attachments.
+- **Choosing a chat.** When older records list several attached Codex chats, use **Choose a conversation**
+  to confirm which one to keep. The others disconnect and their transcripts stay on disk. A changed
+  list requires a fresh choice. Opening a chat for inspection, switching terminals or using Codex’s
+  `/resume` does not transfer a different chat’s messages. Codex discards pending context replies
+  when the terminal switches chats and refuses guarded tools while another chat is on screen.
+  Open that chat in its own terminal to use those tools. Chats listed in several spaces without
+  a recorded home need an explicit assignment before they can receive a space’s messages.
+- **Starting or connecting another chat.** Use **View** → **Disconnect this conversation** first.
+  You can reconnect a saved conversation with `$kehikot-here`. A task started for the space occupies
+  its attachment until the task finishes and leaves the list. A second task start is refused so its
+  brief cannot enter the existing conversation. Tasks without a space do not occupy Root.
 - **Filed with no command.** A conversation started here is filed under its place the moment
   Codex has a record of it (its first prompt) and is that kehikko's own when the kehikko had none.
   That holds at any container size: in a box too small for a terminal the session is started behind
@@ -289,8 +279,19 @@ no tool call and nobody typing "check your messages":
 The rule and the words are the protocol's (`messageDelivery`, `deliveryFor`, `typedMessages`, 2.48.0),
 the same in every agent module. Several messages are one bracketed paste, then Enter; escape
 sequences, carriage returns and control characters in a body are stripped, and its later lines are
-indented. A typed message is counted delivered: the notes and `read_messages({ unread: true })` do not
-say it again, and `read_messages` keeps it as history.
+indented. A missed notification gets another check after five minutes. On a host supporting
+delivery claims, Codex reserves the exact messages before attempting a paste. If the prompt is
+already unavailable, Codex reports a rejection so the host can make them eligible again across
+a restart. Once a write might have happened, an uncertain outcome stays unresolved. On older
+hosts the unread cursor advances before the paste and a batch held in memory can be lost on
+restart. Messages remain in `read_messages` history even if no prompt reached Codex.
+
+The module checks the terminal and conversation again before sending Enter. A stop, a changed
+conversation or a permission request can interrupt submission. Check the prompt for unsent text.
+If a terminal write fails with an uncertain outcome, the module avoids repeating the batch.
+The module log identifies the messages for paste and Enter. A `UserPromptSubmit` event identifies
+the session alone. Neither the delivery count nor the event establishes which messages the
+agent saw or answered.
 
 - **At its prompt**: typed a couple of seconds after the session settled.
 - **Working**: never typed into. It is told between its tool calls, in the same turn (`PostToolUse`); what it

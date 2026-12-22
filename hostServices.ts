@@ -15,6 +15,7 @@ import {
   type ConversationsFindParams,
   type ConversationsFindResult,
 } from 'kehikot-module-protocol'
+import { attachedIds } from 'kehikot-agent-kit/record/belong'
 import { startFolder } from 'kehikot-agent-kit/serve/folder'
 import { checkFolder } from './runFolder.ts'
 import { acceptTask, readJsonBody, readJsonRequest, vouchHost, type BodySource, type Reply } from 'kehikot-module-protocol/serve'
@@ -242,6 +243,15 @@ export async function startConversation(asked: { project: string; brief: string;
   /* Protocol 2.117.0: in the folder it was sent (the space's worktree), or declined in the check's words; never run elsewhere instead. */
   const where = startFolder(root.value, asked.folder, checkFolder(root.value))
   if (!where.ok) return { outcome: 'declined', session: null, why: cut(where.why, LIMITS.REASON), pending: false }
+  if (asked.place) {
+    const read = readPlaces(root.value)
+    const key = placeKey(placeOfConversation(asked.place))
+    if (!read.ok || attachedIds(read.value, key).length) {
+      return { outcome: 'declined', session: null, pending: false, why: read.ok
+        ? 'This space already has a Codex conversation. Send a message to the existing conversation if authorized.'
+        : cut(read.error, LIMITS.REASON) }
+    }
+  }
   const id = needs.program.newId?.() ?? crypto.randomUUID()
   return acceptTask(
     id,
