@@ -16,3 +16,9 @@ Feature: Keep each decision until the person addresses it
     Given Codex has asked the same question twice
     When I confirm the second question replaces the first and cancel the second
     Then the record shows the replacement and cancellation
+
+  @UC-CODEX-13
+  Scenario: A question sent through the agent door keeps its choices
+    Given Codex has asked the same question twice
+    When I answer a third question by choosing a saved Inbox option after restart
+    Then both questions still need me

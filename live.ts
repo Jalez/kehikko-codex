@@ -2723,14 +2723,14 @@ export class Runs {
    * record is found by the key, and how its turn ended is its own Inbox line, as a run's would be.
    * Null for a key no record of a known project holds.
    */
-  tellAdopted(token: string, kind: string, label: string): string | null {
+  tellAdopted(token: string, kind: string, label: string, choices?: string[]): string | null {
     if (!PLACE_TOKEN.test(token) || !(TURN_KINDS as readonly string[]).includes(kind)) return null
     const projects = [...new Set([...(placedKeys.has(token) ? [placedKeys.get(token)!] : []), ...this.projects])]
     for (const projectPath of projects) {
       const read = readPlaces(projectPath)
       const hit = read.ok ? byToken(read.value, token) : null
       if (!read.ok || !hit) continue
-      return this.tellRecorded(projectPath, read.value, hit, token, kind as TurnKind, label)
+      return this.tellRecorded(projectPath, read.value, hit, token, kind as TurnKind, label, choices)
     }
     return null
   }
@@ -2740,16 +2740,16 @@ export class Runs {
    * project may not be known here yet, or the record may not hold the key. The host says which project and
    * conversation it is; only one this module runs, with a record of its own, is told. A record with no key is given it.
    */
-  tellVouched(token: string, kind: string, label: string, place: Pick<DoorPlace, 'project' | 'conversation' | 'address'>): string | null {
+  tellVouched(token: string, kind: string, label: string, place: Pick<DoorPlace, 'project' | 'conversation' | 'address'>, choices?: string[]): string | null {
     if (!PLACE_TOKEN.test(token) || !(TURN_KINDS as readonly string[]).includes(kind) || (place.address && place.address.module !== ID)) return null
     this.know(place.project)
-    const found = this.tellAdopted(token, kind, label)
+    const found = this.tellAdopted(token, kind, label, choices)
     if (found !== null) return found
     const id = place.conversation
     const read = readPlaces(place.project)
     if (!id || !read.ok || !Object.hasOwn(read.value.sessions, id)) return null
     tokenFor(place.project, id, () => token)
-    return this.tellRecorded(place.project, read.value, { id, home: homeOf(read.value, id) }, token, kind as TurnKind, label)
+    return this.tellRecorded(place.project, read.value, { id, home: homeOf(read.value, id) }, token, kind as TurnKind, label, choices)
   }
 
   /** What is known of a key nothing was told for, for the log: never the key. */
@@ -2758,9 +2758,9 @@ export class Runs {
   }
 
   /** How a recorded conversation's turn ended, as its own Inbox line (`tellAdopted`). */
-  private tellRecorded(projectPath: string, places: Places, hit: { id: string; home: string | null }, token: string, kind: TurnKind, label: string): string {
+  private tellRecorded(projectPath: string, places: Places, hit: { id: string; home: string | null }, token: string, kind: TurnKind, label: string, choices?: string[]): string {
     const words = label.replace(/\s+/g, ' ').trim().slice(0, kind === 'needs-decision' ? 1000 : 120)
-    const told = { kind, label: words }
+    const told = { kind, label: words, choices }
     const end = turnEnd({ told, waking: 0 })
     const at = hit.home ? placeAt(places, hit.home) : null
     const place: NonNullable<ActivityRow['place']> = activityPlace(at) ?? {}
@@ -2802,14 +2802,14 @@ export class Runs {
    * end, or for a subagent that was running when it was said to. Null when the token is no running
    * session's.
    */
-  tellFinished(token: string, kind: string, label: string): string | null {
+  tellFinished(token: string, kind: string, label: string, choices?: string[]): string | null {
     if (!PLACE_TOKEN.test(token) || !(TURN_KINDS as readonly string[]).includes(kind)) return null
     const run = [...this.runs.values()].find((one) => one.what === 'session' && !one.ended && one.token === token)
     if (!run) return null
     /* A decision's question is shown whole (protocol 2.55.0: up to the item's question limit, said by `readTellFinished`). */
     const words = label.replace(/\s+/g, ' ').trim().slice(0, kind === 'needs-decision' ? 1000 : 120)
-    if (run.secret === null) return this.tellUnheard(run, token, kind as TurnKind, words)
-    run.told = { event: kind, label: words || (kind === RESEARCH_COMPLETE_EVENT ? run.label || 'Research' : ''), at: this.now() }
+    if (run.secret === null) return this.tellUnheard(run, token, kind as TurnKind, words, choices)
+    run.told = { event: kind, choices, label: words || (kind === RESEARCH_COMPLETE_EVENT ? run.label || 'Research' : ''), at: this.now() }
     if (kind === RESEARCH_COMPLETE_EVENT && run.agents.size) return 'Noted. The person is told “Research complete” when this turn ends, or when the subagent saying this finishes.'
     const way = this.answerWay(token, run.projectPath, run.settled ?? run.id)
     return kind === DECISION_EVENT && way !== 'typed' ? decisionReply(run.told.label, 'turn-end', way) : toldReply({ kind: kind as TurnKind, label: run.told.label }, true)
@@ -2821,7 +2821,7 @@ export class Runs {
    * Inbox item at once, kept as any other. Anything else is not kept: the Inbox shows the session by
    * its state.
    */
-  private tellUnheard(run: Run, token: string, kind: TurnKind, words: string): string {
+  private tellUnheard(run: Run, token: string, kind: TurnKind, words: string, choices?: string[]): string {
     const id = run.settled ?? run.id
     if (kind !== DECISION_EVENT) {
       /* Its turn's end is not heard, but it was told (#748): when it stops working, its line is this finished
@@ -2832,7 +2832,7 @@ export class Runs {
       /* Whether a page passes this project's list on to the host now; else it is kept until one does, and the agent is told so. */
       return endReply(kind, this.shownIn(run.projectPath) ? 'now' : 'kept')
     }
-    const end = turnEnd({ told: { kind, label: words }, waking: 0 })
+    const end = turnEnd({ told: { kind, label: words, choices }, waking: 0 })
     const question = this.askDecision(run, end)
     return decisionReply(words, this.decisionStands(run.projectPath, id, question), this.answerWay(token, run.projectPath, id))
   }
@@ -2928,7 +2928,7 @@ export class Runs {
        Codex's `Stop` hook says nothing of background terminals or scheduled wake-ups (and has no
        refusal event), so nothing is counted as waking it: `run.background` stays as it was. */
     if (event === 'Stop') {
-      const told = run.told && (TURN_KINDS as readonly string[]).includes(run.told.event) ? { kind: run.told.event as TurnKind, label: run.told.label } : null
+      const told = run.told && (TURN_KINDS as readonly string[]).includes(run.told.event) ? { kind: run.told.event as TurnKind, label: run.told.label, choices: run.told.choices } : null
       run.turnEnd = turnEnd({ told, waking: run.background > 0 ? run.background : null, folder: run.cwd || run.projectPath })
       if (run.turnEnd.event === DECISION_EVENT) this.askDecision(run, run.turnEnd)
       run.told = null

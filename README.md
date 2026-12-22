@@ -89,8 +89,7 @@ framing it: a session belongs to a project, and only a host says which.
   is answered, opened or ended (`needsYou` in live.ts, the same rule as the Claude module's).
 - **How a turn ended** (protocol 2.55.0, `turnEnd`, applied at `Stop`): `tell_finished({ event:
   "needs-decision", label })`, the question asked in the agent's reply, is an `attention` item with the
-  question's words and the session on it (protocol 2.120.0: no choices; `choices` from a cached tool
-  list is ignored and said so). Each question stays open across tasks and restarts, including
+  question's words, optional choices and the session on it. Each question stays open across tasks and restarts, including
   repeated questions with the same wording. Answer the specific Inbox item or use the command shown
   above the terminal, for example `reply 7f31acde Yes`. Use `cancel 7f31acde` to withdraw that question
   or `supersede 7f31acde 9ca06b47` to confirm that the second, later question replaces the first.

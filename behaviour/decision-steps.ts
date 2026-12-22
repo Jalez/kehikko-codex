@@ -29,7 +29,7 @@ async function questions(w: CodexWorld) {
   const signal = (event: string) => expect(runs.heard(live.id, live.secret, event, session)).toBe(true)
   const ask = () => {
     signal('UserPromptSubmit')
-    expect(runs.tellFinished(token, 'needs-decision', 'Proceed?')).toBeTruthy()
+    expect(runs.tellFinished(token, 'needs-decision', 'Proceed?', ['Yes', 'No'])).toBeTruthy()
     signal('Stop')
     return live.decision!.id
   }
@@ -49,6 +49,22 @@ async function questions(w: CodexWorld) {
     to: { session: { module: ID, session } }, answers: 'Proceed?', answerItem: { module: ID, id: item(first) }, body: 'Yes',
   })
   return {
+    async adopted() {
+      rememberPlaced(token, project)
+      const said = await answer('POST', '/mcp', new URLSearchParams({ 'kehikot-place': token }), {
+        jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'tell_finished', arguments: { event: 'needs-decision', label: 'Which branch?', choices: ['Main', 'Release'] } },
+      }, null)
+      expect(said?.status).toBe(200)
+      flushRecord()
+      runs = make()
+      runs.know(project)
+      const question = (await pending()).find(row => row.question?.text === 'Which branch?')!
+      expect(question.question?.choices).toEqual(['Main', 'Release'])
+      const choice = question.question!.choices![1]!
+      runs.received(token, [{ ...message, answers: question.question!.text, answerItem: { module: ID, id: question.id }, body: choice }])
+      expect(history().at(-1)?.closed).toEqual({ at: time, kind: 'answered', answer: 'Release' })
+    },
     async unrelated() {
       runs.type(live, 'New task\r')
       signal('UserPromptSubmit')
@@ -65,6 +81,7 @@ async function questions(w: CodexWorld) {
     },
     async both() {
       expect(first).not.toBe(second)
+      for (const row of await pending()) expect(row.question?.choices).toEqual(['Yes', 'No'])
       expect((await pending()).map(row => row.id).sort()).toEqual([item(first), item(second)].sort())
     },
     async inbox() {
@@ -77,6 +94,7 @@ async function questions(w: CodexWorld) {
     async restored() {
       runs.received(token, [message])
       expect((await pending()).map(row => row.id)).toEqual([item(second)])
+      expect((await pending())[0]?.question?.choices).toEqual(['Yes', 'No'])
     },
     async reply() {
       // The session has outlived its server. Exercise the actual shell hook, HTTP payload and door.
@@ -147,6 +165,7 @@ async function questions(w: CodexWorld) {
 export const decisionSteps = defineSteps<CodexWorld>(step => {
   const cases = new WeakMap<CodexWorld, Awaited<ReturnType<typeof questions>>>()
   step('Codex has asked the same question twice', async w => { cases.set(w, await questions(w)) })
+  step('I answer a third question by choosing a saved Inbox option after restart', w => cases.get(w)!.adopted())
   step('I start another task and a report wakes the session', w => cases.get(w)!.unrelated())
   step('both questions still need me', w => cases.get(w)!.both())
   step('I answer the first question from the Inbox', w => cases.get(w)!.inbox())
