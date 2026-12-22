@@ -13,6 +13,7 @@ async function parent(w: CodexWorld) {
   const place = { epic: null, parts: [], kehikko: { key: 'k1a2b3c4' } }
   expect(born(w.project, place, session, null).ok).toBe(true)
   let time = Date.now()
+  let afterPaste: (() => void) | undefined
   let unknown = false
   let failRead = false
   let failEnter = false
@@ -24,6 +25,7 @@ async function parent(w: CodexWorld) {
       pid: 0, resize() {}, kill() {}, onData() {}, onExit() {},
       write(data) {
         writes.push(data)
+        if (data !== '\r') afterPaste?.()
         if (failEnter && data === '\r') throw new Error('Enter accepted before disconnect')
         if (unknown) throw new Error('transport interrupted')
       },
@@ -49,14 +51,34 @@ async function parent(w: CodexWorld) {
   let workerReads = 0
   let arrived = false
   let reads = 0
+  let durable = true
+  let reject = false
+  const outcomes: string[] = []
+  const claim = '12345678-0000-4000-8000-000000000001'
   const read = (token: string) => ({
     messages: arrived ? (token === live.token ? batch : workerBatch) : [],
     unread: !arrived ? 0 : token !== live.token ? 1 : reads ? 0 : batch.length,
     you: { module: ID, session: token === live.token ? session : sibling, place: { epic: null, parts: [], kehikko: null } },
   })
-  const ask = (async (method: string, params: { tokens: string[], token: string, unread?: boolean }) => {
+  const ask = (async (method: string, params: { tokens: string[], token: string, unread?: boolean, delivery?: { action: string, ids?: number[], claim?: string } }) => {
     if (method === 'messages.peek') return { ok: true, data: { reads: params.tokens.map(token => ({ token, ok: true, data: read(token) })) } }
     const data = read(params.token)
+    if (durable && params.delivery) {
+      const { action, ids } = params.delivery
+      const delivery = { supported: true }
+      if (action === 'preview') return { ok: true, data: { ...data, messages: data.unread ? data.messages : [], delivery } }
+      if (action === 'claim') {
+        if (params.token !== live.token) workerReads++
+        if (!data.unread || ids?.join(',') !== '1,2') throw new Error('ineligible claim')
+        reads++
+        if (reject) signal('PermissionRequest')
+        return { ok: true, data: { ...data, delivery: { ...delivery, claim } } }
+      }
+      if (params.delivery.claim !== claim) throw new Error('wrong claim')
+      outcomes.push(action)
+      if (action === 'rejected') reads--
+      return { ok: true, data: { ...data, messages: [], unread: 0, delivery } }
+    }
     if (params.unread) {
       if (failRead) throw new Error('before cursor take')
       if (params.token !== live.token) workerReads++
@@ -100,11 +122,27 @@ async function parent(w: CodexWorld) {
     async submitted() {
       await check()
       expect(writes.slice(1)).toEqual(['\r'])
+      if (durable) expect(outcomes.at(-1)).toBe('submitted')
       expect(logs.join(' ')).toContain('messages 1,2: Enter written, turn unconfirmed')
       signal('UserPromptSubmit')
       expect(logs.join(' ')).toContain('UserPromptSubmit (session only)')
     },
+    async rejected() {
+      reject = true
+      await loop.tick([session])
+      expect(outcomes).toEqual(['rejected'])
+      expect(writes).toHaveLength(0)
+      reject = false
+      signal('Stop')
+      time += 60_000
+      const restarted = createLoop()
+      await restarted.look()
+      time += 10_000
+      await restarted.look()
+      expect(outcomes).toEqual(['rejected', 'submitted'])
+    },
     async failedRead() {
+      durable = false
       failRead = true
       await loop.tick([session])
       expect(writes).toHaveLength(0)
@@ -119,16 +157,21 @@ async function parent(w: CodexWorld) {
     async uncertain() {
       await check()
       expect(writes.slice(1)).toEqual(['\r'])
+      expect(outcomes).toEqual(['unknown'])
       expect(logs.join(' ')).toContain('Enter outcome unknown')
     },
-    async interrupt(reason: 'permission' | 'stop' | 'unknown' | 'pty' | 'session') {
+    async interrupt(reason: 'permission' | 'stop' | 'unknown' | 'pty' | 'session' | 'closed' | 'interrupt') {
       unknown = reason === 'unknown'
+      afterPaste = () => {
+        if (reason === 'closed') Object.defineProperty(live.pty, 'closed', { value: true })
+        if (reason === 'interrupt') signal('Interrupt')
+        if (reason === 'permission') signal('PermissionRequest')
+        if (reason === 'pty') live.pty = { ...live.pty, write: data => { writes.push(data) } }
+        if (reason === 'session') live.settled = sibling
+        if (reason === 'stop') runs.end(live.id)
+      }
       await loop.tick([session])
-      expect(writes).toHaveLength(1)
-      if (reason === 'permission') signal('PermissionRequest')
-      if (reason === 'pty') live.pty = { ...live.pty, write: data => { writes.push(data) } }
-      if (reason === 'session') live.settled = sibling
-      if (reason === 'stop') runs.end(live.id)
+      expect(outcomes).toEqual(['unknown'])
     },
     async interrupted() {
       await check()
@@ -146,9 +189,12 @@ export const deliverySteps = defineSteps<CodexWorld>(step => {
   step('a permission prompt interrupts delivery', w => cases.get(w)!.interrupt('permission'))
   step('the terminal changes during delivery', w => cases.get(w)!.interrupt('pty'))
   step('the session changes during delivery', w => cases.get(w)!.interrupt('session'))
+  step('permission is required after claim and delivery restarts after the prompt closes', w => cases.get(w)!.rejected())
   step('a read fails before taking the messages', w => cases.get(w)!.failedRead())
   step('the terminal disconnects after accepting Enter', w => cases.get(w)!.enterFailure())
   step('the outcome stays unknown without another submission', w => cases.get(w)!.uncertain())
+  step('the terminal closes before its exit event', w => cases.get(w)!.interrupt('closed'))
+  step('Codex reports an interruption during delivery', w => cases.get(w)!.interrupt('interrupt'))
   step('a stop interrupts delivery', w => cases.get(w)!.interrupt('stop'))
   step('the paste outcome is unknown', w => cases.get(w)!.interrupt('unknown'))
   step('the module sends no Enter and does not repeat the paste', w => cases.get(w)!.interrupted())

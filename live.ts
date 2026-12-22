@@ -346,6 +346,17 @@ export const COMMANDS = { compact: '/compact', clear: '/clear' } as const
 export type Command = keyof typeof COMMANDS
 /** How long after a command's text its Enter is typed: Codex's command menu settles on what was typed first (measured on 2.1.310). */
 const ENTER_AFTER = 250
+
+/** Evidence at the PTY boundary. Once a write was attempted, rejection is no longer safe. */
+type Submission = 'submitted' | 'unknown'
+type ReportSubmission = (result: Submission) => void
+
+/** Acceptance of the paste starts the delay. Only the PTY writer can report its outcome. */
+async function submission(start: (report: ReportSubmission) => boolean | Promise<boolean>): Promise<Submission | 'rejected'> {
+  const { promise, resolve } = Promise.withResolvers<Submission>()
+  return await start(resolve) ? promise : 'rejected'
+}
+
 /**
  * How long after the person's last key, unless it sent their line, Kehikot still counts them as typing and
  * types nothing at the prompt (Jalez/kehikko#751): a key on its way to the screen, or one that emptied the
@@ -635,7 +646,7 @@ export interface Run {
   /** The clock on an untouched, unrecorded run nobody is watching (see `UNTOUCHED_GRACE`): what cancels it. */
   idle: (() => void) | null
   startedAt: number
-  pty: Pty
+  pty: Pty & { readonly closed?: boolean }
   screen: Screen
   viewers: Set<Viewer>
   /**
@@ -700,6 +711,8 @@ export interface Run {
   holding?: string[] | null
   /** Stop requested, even if the PTY has yet to exit. */
   stopping?: boolean
+  /** Invalidate an outstanding paste even if Codex goes idle again before Enter. */
+  promptGeneration?: number
 }
 
 /** The id in `<projectPath>/.kehikot/project.json`, read with the protocol's `readProjectFile`, or null. Never throws. */
@@ -1739,9 +1752,10 @@ export class Runs {
    * they begin a line of their own and none of them is sent inside this one. The caller has checked that
    * nothing is at the prompt.
    */
-  private typeAtPrompt(run: Run, text: string, delivery?: string): void {
+  private typeAtPrompt(run: Run, text: string, delivery?: string, report?: ReportSubmission): void {
     const session = run.settled
     const pty = run.pty
+    const generation = run.promptGeneration
     const held: string[] = [...(run.holding ?? [])]
     run.holding = held
     try {
@@ -1751,29 +1765,34 @@ export class Runs {
       if (!delivery) throw error
       // The transport can fail after accepting bytes. Never replay an ambiguous write.
       run.prompt.chars = text.length
+      report?.('unknown')
       this.log(`${delivery}: paste outcome unknown, no Enter`)
       return
     }
     if (delivery) this.log(`${delivery}: paste written, awaiting Enter`)
     setTimeout(() => {
-      if (run.holding !== held) return
-      if (run.ended || run.stopping || run.rested || run.settled !== session || run.pty !== pty || this.runs.get(run.id) !== run) {
+      if (run.holding !== held) return report?.('unknown')
+      if (run.ended || run.stopping || run.rested || pty.closed || run.settled !== session || run.pty !== pty || this.runs.get(run.id) !== run) {
         run.holding = null
+        report?.('unknown')
         if (delivery) this.log(`${delivery}: session unavailable before Enter`)
         return
       }
       // A permission request can arrive during the paste delay. Never submit to it.
-      if (delivery && (run.state === 'needs-you' || this.standing(run, true).state !== 'idle' || !readSettings(run.projectPath).wakeOnMessages)) {
+      if (delivery && (generation !== run.promptGeneration || run.state === 'needs-you' || this.standing(run, true).state !== 'idle' || !readSettings(run.projectPath).wakeOnMessages)) {
         run.prompt.chars = text.length
+        report?.('unknown')
         this.log(`${delivery}: prompt unavailable before Enter`)
         this.release(run)
         return
       }
       try {
         run.pty.write('\r')
+        report?.('submitted')
         if (delivery) this.log(`${delivery}: Enter written, turn unconfirmed`)
       } catch {
         run.prompt.chars = text.length
+        report?.('unknown')
         this.log(`${delivery ?? 'codex'}: Enter outcome unknown`)
       }
       setTimeout(() => { if (run.holding === held) this.release(run) }, HELD_AFTER).unref?.()
@@ -1803,15 +1822,15 @@ export class Runs {
    * False only before attempting the paste, when the loop can safely retry. True retires the
    * batch even if the PTY write is ambiguous. It does not confirm a turn or an answer.
    */
-  deliver(key: string, text: string, messages: readonly AgentMessage[] = []): boolean {
+  deliver(key: string, text: string, messages: readonly AgentMessage[] = [], report?: ReportSubmission): boolean {
     const run = this.runOf(key)
-    if (!run || run.settled !== key || run.rested || run.stopping || run.state === 'needs-you' || !readSettings(run.projectPath).wakeOnMessages) return false
+    if (!run || run.pty.closed || run.settled !== key || run.rested || run.stopping || run.state === 'needs-you' || !readSettings(run.projectPath).wakeOnMessages) return false
     if (this.deliveryState(run) !== 'idle' || !text.trim()) return false
     const now = this.now()
     run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
     run.stirredAt = now
     run.reminder.typed(now)
-    this.typeAtPrompt(run, pasted(text), `codex: ${key} messages ${messages.map(one => one.id).join(',')}`)
+    this.typeAtPrompt(run, pasted(text), `codex: ${key} messages ${messages.map(one => one.id).join(',')}`, report)
     const session = run.settled
     if (session && messages.some(one => one.answerItem)) this.resolve(run.projectPath, session, entry => inboxDecisions(entry, session, messages, now))
     return true
@@ -1850,9 +1869,9 @@ export class Runs {
    * here with no viewer, and the messages typed in as its first prompt once it is at its prompt.
    * Never one open in another process (`start` refuses it).
    */
-  async resumeFor(key: string, text: string, messages: readonly AgentMessage[] = []): Promise<boolean> {
+  async resumeFor(key: string, text: string, messages: readonly AgentMessage[] = [], report?: ReportSubmission): Promise<boolean> {
     const where = this.asleep.get(key)
-    if (!where || this.runOf(key)) return false
+    if (!where || this.runOf(key) || !readSettings(where.projectPath).wakeOnMessages) return false
     const run = await this.start(where.projectPath, key, {
       what: 'session',
       projectPath: where.projectPath,
@@ -1871,8 +1890,9 @@ export class Runs {
     /* Woken for the question it keeps open: not again for the same one (#694). */
     this.wakes.woke(key)
     const until = this.now() + RESUME_READY_MS
-    while (!run.ended && this.now() < until) {
-      if (this.standing(run).state === 'idle') return this.deliver(run.settled ?? run.id, text, messages)
+    while (!run.ended && !run.stopping && this.now() < until) {
+      if (run.settled && run.settled !== key) return false
+      if (this.standing(run).state === 'idle') return this.deliver(key, text, messages, report)
       await new Promise((done) => setTimeout(done, 500))
     }
     return false
@@ -2943,6 +2963,7 @@ export class Runs {
     }
     /* An approval question on screen (`PermissionRequest`): what it waits for, in the program's own words — the tool
        and its command (`waitingOf`). Its state is the signal's, below. */
+    if (event === 'Interrupt' || event === 'PermissionRequest' || event === 'UserPromptSubmit') run.promptGeneration = (run.promptGeneration ?? 0) + 1
     if (event === 'PermissionRequest') run.waiting = waitingOf(payload)
     /* A new prompt: what the last turn was tagged with, or was about to be, is over. A decision
        it was waiting on is not: a typed-in report is a prompt too, and only an addressed reply answers. */
@@ -3462,7 +3483,12 @@ export function deliveryOf(runs: Runs, log: (line: string) => void = () => {}, s
     const messages = wakeMessages(data).filter((one) => answersQuestion(one, once))
     return { ...data, messages, unread: messages.length }
   }
-  return messageDelivery({ module: 'kehikot.codex', queues: false, now, sessions, filter, asker: ask, type: (key, text, messages) => runs.deliver(key, text, messages), resume: (key, text, messages) => runs.resumeFor(key, text, messages), log })
+  return messageDelivery({
+    module: 'kehikot.codex', queues: false, durable: true, now, sessions, filter, asker: ask,
+    type: (key, text, messages) => submission(report => runs.deliver(key, text, messages, report)),
+    resume: (key, text, messages) => submission(report => runs.resumeFor(key, text, messages, report)),
+    log,
+  })
 }
 
 export function theRuns(log: (line: string) => void = () => {}): Runs {

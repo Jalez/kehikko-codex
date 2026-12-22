@@ -35,6 +35,7 @@ export interface PtyOptions {
 
 export interface Pty {
   readonly pid: number
+  readonly closed?: boolean
   write(data: string): void
   resize(cols: number, rows: number): void
   /** Signal the process (default SIGHUP) and let the pty go. */
@@ -87,6 +88,7 @@ function bunPty(file: string, args: string[], options: PtyOptions): Pty {
 
   return {
     pid: proc.pid,
+    get closed() { return terminal.closed },
     write: (text) => {
       if (!terminal.closed) terminal.write(text)
     },

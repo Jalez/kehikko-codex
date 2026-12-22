@@ -47,3 +47,21 @@ Feature: Deliver messages to an idle Codex parent
     Given an idle parent and a sibling waiting for permission
     When the terminal disconnects after accepting Enter
     Then the outcome stays unknown without another submission
+
+  @UC-CODEX-7
+  Scenario: A confirmed rejection can be retried after restart
+    Given an idle parent and a sibling waiting for permission
+    When permission is required after claim and delivery restarts after the prompt closes
+    Then the safety check and duplicate knocks submit one batch
+
+  @UC-CODEX-7
+  Scenario: Terminal closure before exit notification
+    Given an idle parent and a sibling waiting for permission
+    When the terminal closes before its exit event
+    Then the module sends no Enter and does not repeat the paste
+
+  @UC-CODEX-7
+  Scenario: Interrupt returns the session to idle
+    Given an idle parent and a sibling waiting for permission
+    When Codex reports an interruption during delivery
+    Then the module sends no Enter and does not repeat the paste
