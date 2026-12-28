@@ -1,4 +1,5 @@
-import { AGENT_DEFAULTS, MODEL, agentSettingFields, agentSettingIssue, agentSettingsOf, type AgentSettings } from 'kehikot-agent-kit/serve/settings'
+import { settingsReader, spaceRunField } from 'kehikot-agent-kit/serve/settings-reader'
+import { AGENT_DEFAULTS, MODEL, agentSettingFields, type AgentSettings } from 'kehikot-agent-kit/serve/settings'
 import { KEHIKOT_DIR, settingsDeclarationSchema, type SettingField } from 'kehikot-module-protocol'
 
 import { foldersIssue, foldersOf } from './folders.ts'
@@ -74,20 +75,16 @@ export const SETTINGS: SettingField[] = agentSettingFields(
       default: 'default',
       personOnly: true,
     },
-    {
-      key: 'spaceRunMode',
-      label: 'Permission mode for runs that spaces start',
+    spaceRunField({
       description:
         'For conversations Kehikot starts for a space, never for ones you open. Nobody is watching those, so a question asking for your approval stops one until it gives up. A run that only reads stays read-only whatever this says. Applies when a run starts or resumes.',
-      type: 'choice',
       choices: [
         { value: SPACE_RUN_YOURS, label: 'Your default: asks as your Codex config says, so it usually stalls' },
         { value: 'auto', label: 'Auto-review: sandboxed; a reviewer answers what would ask you' },
         { value: 'never', label: 'Never ask: sandboxed; what needs more fails and Codex is told' },
       ],
       default: 'auto',
-      personOnly: true,
-    },
+    }),
   ]),
 )
 
@@ -101,15 +98,7 @@ export interface Settings extends AgentSettings {
 
 export const DEFAULTS: Settings = { resumeCutOff: AGENT_DEFAULTS.resumeCutOff, model: AGENT_DEFAULTS.model, effort: 'default', approvals: 'default', spaceRunMode: 'auto',wakeOnMessages: AGENT_DEFAULTS.wakeOnMessages, actOnMessages: AGENT_DEFAULTS.actOnMessages, remindTurnEnd: AGENT_DEFAULTS.remindTurnEnd, folders: [] }
 
-/** Why `value` cannot be setting `key`, or null: the kit's one check, the folders by `foldersIssue`. */
-export function settingIssue(key: string, value: unknown): string | null {
-  return agentSettingIssue(SETTINGS, key, value, foldersIssue)
-}
-
-/** Settings off a file, each value the default where the file says nothing it could be; folders by spelling only. */
-export function settingsOf(raw: unknown): Settings {
-  return agentSettingsOf(raw, SETTINGS, foldersOf, DEFAULTS)
-}
+export const { settingIssue, settingsOf } = settingsReader(SETTINGS, DEFAULTS, foldersIssue, foldersOf)
 
 /**
  * The `-c` arguments a project's settings give a session started or resumed here: the model, its

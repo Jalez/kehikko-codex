@@ -1,5 +1,6 @@
+import { sessionAliases } from 'kehikot-agent-kit/serve/program-hooks'
 import { topOf as kitTopOf, type Lineage, type Top } from 'kehikot-agent-kit/serve/top'
-import { realpathSync } from 'node:fs'
+import { spellings } from 'kehikot-agent-kit/record/session-paths'
 import { open, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { codexHome } from './programDiscovery.ts'
@@ -233,17 +234,6 @@ async function describe(file: string): Promise<{ meta: Meta | null; first: strin
   return { ...said, lastActive: info.mtimeMs }
 }
 
-/** A folder as the program would name it: Codex writes the path it finds itself in (`/tmp` is `/private/tmp`). */
-function spellings(path: string): Set<string> {
-  const out = new Set([path])
-  try {
-    out.add(realpathSync(path))
-  } catch {
-    /* Not there. */
-  }
-  return out
-}
-
 export async function sessions(projectPath: string, also: readonly string[] = []): Promise<Recorded[]> {
   const folders = spellings(projectPath)
   const wanted = new Set(also.filter((id) => SESSION_ID.test(id)))
@@ -284,17 +274,7 @@ export function headOf(id: string, _held?: ReadonlyMap<string, Recorded>, _live?
  * (`learnSession`) beside the run's own id, which only this module and the session's environment
  * know. A `/clear` is a new session id in the same process, said the same way.
  */
-const LEARNED = new Map<string, string>()
-
-export function learnSession(opened: string, session: string): void {
-  if (!SESSION_ID.test(opened) || !SESSION_ID.test(session)) return
-  LEARNED.delete(opened)
-  LEARNED.set(opened, session)
-  while (LEARNED.size > 1024) LEARNED.delete(LEARNED.keys().next().value!)
-}
-
-/** The conversation a run's own id was said to be (`learnSession`), or null. */
-export const learnedSession = (opened: string): string | null => LEARNED.get(opened) ?? null
+export const { learnSession, learnedSession } = sessionAliases(SESSION_ID)
 
 /**
  * The conversation `id` is, once Codex has a record of it. A sub-agent's thread is never one of its
@@ -303,10 +283,10 @@ export const learnedSession = (opened: string): string | null => LEARNED.get(ope
  * process holds — this is where every one of those is turned back into the person's conversation.
  */
 export async function settled(projectPath: string, id: string): Promise<string | null> {
-  const real = LEARNED.get(id) ?? id
+  const real = learnedSession(id) ?? id
   if (!(await recordFile(projectPath, real))) return null
   const top = await topOf(real)
   if (!top || 'orphan' in top) return null
-  if (top.id !== real && LEARNED.get(id) === real) learnSession(id, top.id)
+  if (top.id !== real && learnedSession(id) === real) learnSession(id, top.id)
   return top.id
 }

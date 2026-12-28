@@ -27,6 +27,7 @@
  * ends it. Every line the QUESTION read is kept in `$CODEX_HOME/trust-heard`, so a test sees what was
  * typed into it.
  */
+import { terminalInput, progressDots, trustLine, terminalReports } from './runtime.js'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmSync, appendFileSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -103,14 +104,8 @@ if (process.env.STANDIN_TRUST) {
   const trusted = join(home, `trusted${realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-')}`)
   if (!existsSync(trusted)) {
     out('Do you trust the contents of this directory? 1. Yes, continue  2. No, quit\n')
-    let at: number
-    while ((at = buffer.search(/[\r\n]/)) < 0) {
-      const next = await typed.next()
-      if (next.done) process.exit(1)
-      buffer += String(next.value)
-    }
-    const answer = buffer.slice(0, at)
-    buffer = buffer.slice(at + 1)
+    const { answer, rest } = await trustLine(buffer, typed, () => process.exit(1))
+    buffer = rest
     appendFileSync(join(home, 'trust-heard'), `${answer}\n`)
     if (answer !== '' && answer !== '1') {
       out('stand-in codex: not trusted\n')
@@ -227,14 +222,7 @@ async function fire(event: string, more: Record<string, unknown> = {}, tool?: st
  * when its output is a terminal, each change once (`SESSION_STATUS_STATE`), `idle` on its first
  * draw. STANDIN_NOREPORTS=1: a Codex from before it wrote them.
  */
-const reports = process.stdout.isTTY === true && !process.env.STANDIN_NOREPORTS
-let reported = ''
-const report = (state: string) => {
-  const said = `\u001b]7501;state=${state}:app=codex\u001b\\`
-  if (!reports || said === reported) return
-  reported = said
-  process.stdout.write(said)
-}
+const { report, last } = terminalReports('codex', process.stdout.isTTY === true && !process.env.STANDIN_NOREPORTS, text => process.stdout.write(text))
 
 let tokens = 9000
 const turn = async (said: string, open = false) => {
@@ -264,12 +252,8 @@ out(`cwd: ${process.cwd()}\n`)
 if (session) holdLock()
 if (line) await turn(line)
 
-let dots: ReturnType<typeof setInterval> | null = null
+const { start: workingDots, quiet } = progressDots(out)
 let asking = false
-const quiet = () => {
-  if (dots) clearInterval(dots)
-  dots = null
-}
 process.on('SIGHUP', () => {
   out('stand-in codex: hung up\n')
   process.exit(0)
@@ -280,7 +264,7 @@ process.on('exit', () => {
 
 out('> ')
 /* Its first draw. */
-report(reported ? reported.match(/state=([a-z]+)/)![1]! : 'idle')
+report(last() ? last().match(/state=([a-z]+)/)![1]! : 'idle')
 for await (const chunk of { [Symbol.asyncIterator]: () => typed }) {
   buffer += String(chunk)
   let at: number
@@ -308,7 +292,7 @@ for await (const chunk of { [Symbol.asyncIterator]: () => typed }) {
       out('interrupted\n')
     } else if (said === '/work') {
       await turn(said, true)
-      dots = setInterval(() => out('.'), 1000)
+      workingDots()
     } else if (said === '/ask') {
       await turn(said, true)
       await fire('PreToolUse', { tool_name: 'exec_command' }, 'exec_command')
@@ -324,7 +308,7 @@ for await (const chunk of { [Symbol.asyncIterator]: () => typed }) {
       asking = true
     } else if (said === '/compact') {
       begin()
-      const was = reported.match(/state=([a-z:=]+):app/)?.[1] ?? 'idle'
+      const was = last().match(/state=([a-z:=]+):app/)?.[1] ?? 'idle'
       report('working')
       await fire('PreCompact', { trigger: 'manual' })
       row('event_msg', { type: 'task_started' })
@@ -346,27 +330,8 @@ for await (const chunk of { [Symbol.asyncIterator]: () => typed }) {
       started = true
       report('idle')
       out('cleared\n')
-    } else if (said === '/help') {
-      /* A command of its own screen: no turn, nothing reported. */
-      out('help: the stand-in has no help\n')
-    } else if (said.startsWith('/mcp ')) {
-      const [, server, tool, ...args] = said.split(' ')
-      const url = doors.get(server ?? '')
-      if (!url) out(`no MCP server ${server}\n`)
-      else {
-        try {
-          const call = (body: unknown, id?: string) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(id ? { 'mcp-session-id': id } : {}) }, body: JSON.stringify(body) })
-          const init = await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'stand-in codex', version: '0' } } })
-          const sid = init.headers.get('mcp-session-id') ?? undefined
-          const answer = await call({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: tool, arguments: args.length ? JSON.parse(args.join(' ')) : {} } }, sid)
-          out(`mcp ${server} ${tool}: ${(await answer.text()).slice(0, 2000)}\n`)
-        } catch (error) {
-          out(`mcp ${server} ${tool} failed: ${error instanceof Error ? error.message : String(error)}\n`)
-        }
-      }
     } else {
-      await turn(said)
-      out(`you said: ${said}\n`)
+      await terminalInput(said, doors, 'stand-in codex', out, turn)
     }
     out('> ')
   }

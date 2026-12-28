@@ -1,4 +1,5 @@
-import { type Top } from 'kehikot-agent-kit/serve/top'
+import type * as Shared from 'kehikot-agent-kit/run/program-types'
+import type { Found, State } from 'kehikot-agent-kit/run/program-types'
 
 /**
  * The contract for one agent. program.ts assembles the implementation from
@@ -54,39 +55,15 @@ import { type Top } from 'kehikot-agent-kit/serve/top'
  * (folders.ts): the person's own list, never anything else.
  */
 
-export interface Found {
-  /** The binary, absolute, or null when no candidate is an executable file. */
-  file: string | null
-  /** Every directory looked in, in the order it was looked in. */
-  looked: string[]
-  /** The ones among them that are not from PATH: the usual places an install lands. */
-  usual: string[]
-}
+export type { Found }
 
-export interface Able {
-  ok: boolean
-  /** What this copy lacks, for the sentence on screen. Null when ok, or when nothing could be told. */
-  missing: string | null
-  /** Whether this copy runs hooks given for one process (`-c hooks.*`, trusted per run): how a session says what it is doing. */
-  tells: boolean
-  /** Whether this copy can be asked which process holds a conversation (its lock files). */
-  lists: boolean
-  /** Whether this copy takes a display name for a session. Codex does not, at start. */
-  names?: boolean
-  /** Whether this copy takes MCP servers for one process (`-c mcp_servers.*`): how a session is given its place. */
-  configures?: boolean
-  /** Whether a session can be given this module's skills: they are announced through its hooks, so with `tells`. */
-  plugins?: boolean
-  /** Whether this copy runs a session in the background that outlives this process. Codex does not with per-run configuration (see `fresh`). */
-  backgrounds?: boolean
-  /** Whether this copy can be held to reading (`--sandbox read-only`): what a conversation that only reads is run with (`readOnly`, protocol 2.126.0). */
-  reads?: boolean
+export interface Able extends Shared.Able {
   /** The modes of "Permission mode for runs that spaces start" this copy can take, as its help says (`spaceRunModes`): what `permits` may pass. */
   modes?: string[]
 }
 
 /** A session started or woken in the background, or why not. Codex never is: the type stays for the interface. */
-export type Backgrounded = { ok: true; handle: string; active: Active } | { ok: false; why: string }
+export type Backgrounded = Shared.Backgrounded
 
 /**
  * One conversation a process holds now, as its lock file says.
@@ -96,95 +73,45 @@ export type Backgrounded = { ok: true; handle: string; active: Active } | { ok: 
  * process; a second `codex resume <id>` shows "This conversation is open in another app" and
  * offers to retry or fork). Who holds it is asked of `lsof`.
  */
-export interface Active {
-  session: string
-  /** Always `interactive` for Codex: nothing it runs can be attached to. */
-  kind: 'background' | 'interactive' | 'other'
-  called: string
-  /** What `attach` would take. Null: Codex has no attach. */
-  handle: string | null
-  pid: number | null
-  cwd: string
-  startedAt: number | null
-  name: string
-  state?: State | null
-  status?: ActiveStatus | null
-}
+export type { Active } from 'kehikot-agent-kit/run/program-types'
 
-export type ActiveStatus = 'idle' | 'busy' | 'waiting' | 'shell'
+export type { ActiveStatus } from 'kehikot-agent-kit/run/program-types'
 
-export type Running = { known: true; active: Active[] } | { known: false; why: 'too-old' | 'failed' }
+export type { Running } from 'kehikot-agent-kit/run/program-types'
 
 /** What a session is doing, as far as its program says. */
-export type State = 'working' | 'needs-you' | 'finished'
+export type { State }
 export const STATES: readonly State[] = ['working', 'needs-you', 'finished']
 
 /** One session as the program's own records describe it. */
-export interface Recorded {
-  id: string
-  /** What the session is called: its first prompt, one line, cut short. `''` when nothing readable was found. */
-  label: string
-  firstPrompt?: string
-  lastPrompt?: string
-  prs?: { number: number; url: string }[]
+export interface Recorded extends Shared.Recorded {
   /** The folder it ran in, as its meta row says. */
   cwd?: string
   /** The git branch it was started on, as its meta row says (Codex writes `git.branch` there). */
   branch?: string
-  /** The sessions this conversation was carried on in. Codex resumes a conversation under its own id, so none. */
-  next?: string[]
-  /** When the record last grew, in milliseconds. */
-  lastActive: number
 }
 
-export interface Install {
-  line: string
-  lands: string
-  source: string
-  checked: string
-}
+export type { Install } from 'kehikot-agent-kit/run/program-types'
 
 /** One group of hook handlers for one Codex event: every command runs, in order. */
-export interface HookGroup {
-  event: HookEvent
-  /** A regex Codex matches against the tool name (or `source` for SessionStart). Absent: every one. */
-  matcher?: string
-  commands: { command: string; timeout: number }[]
-}
+export type HookGroup = Shared.HookGroup<HookEvent>
 
-export interface Program {
-  name: string
-  binary: string
+export interface Program extends Shared.Program<Able, Recorded> {
   find(env?: NodeJS.ProcessEnv): Found
-  supports(file: string): Promise<Able>
-  newId(): string
-  isId(id: string): boolean
   /** A new session's arguments; `said`, when given, is its first prompt (`agent.tasks`, protocol 2.88.0). */
   fresh(id: string, name?: string, said?: string): string[]
   resume(id: string, name?: string, line?: string): string[]
-  /** Protocol 2.126.0: the flags that hold a run to reading, added to every start and resume of a conversation that only reads. */
-  readOnly?(): string[]
   /**
    * The flags that run a conversation Kehikot started for a space in the permission mode the person chose for those
    * (`spaceRunMode`): none for their own default, and none for a mode this copy cannot take (`Able.modes`).
    */
   permits?(mode: string, able: Able): string[]
-  settled(projectPath: string, id: string, since: number): Promise<string | null>
-  /** The top-level conversation a recorded id belongs to (the kit's sub-agent rule, `topOf`): a sub-agent's thread is resumed through its parent. */
-  topOf(projectPath: string, id: string): Promise<Top | null>
-  sessions(projectPath: string, also?: readonly string[]): Promise<Recorded[]>
-  install(env?: NodeJS.ProcessEnv): Install
   /** The environment the installer runs in: the one given, with the places `npm` and `brew` live added to PATH. */
   installEnvironment(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
   /** What to tell the person when the installer ended without a binary: plain words and the next step. */
   explain(output: string, exitCode: number, ran: string, env?: NodeJS.ProcessEnv): string
-  environment(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
   /** The `-c` arguments that give one process these hooks, and trust exactly them. */
   hookArgs(groups: readonly HookGroup[]): string[]
-  signal(event: string): State | null
-  /** Enter right after a backslash is a new line of the prompt and sends nothing. Absent: it sends. */
-  escapedEnter?: true
-  active(file: string, env?: NodeJS.ProcessEnv): Promise<Running>
 }
 
 /* ------------------------------------------------------------------------ *

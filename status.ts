@@ -19,7 +19,7 @@
 
 export type Where = 'idle' | 'busy' | 'waiting'
 
-const START = '\u001b]7501;'
+import { StatusStream } from 'kehikot-agent-kit/serve/status-stream'
 /** The most of a sequence kept across chunks. */
 const MOST = 1024
 
@@ -43,32 +43,13 @@ export function readReport(payload: string): Where | null {
 
 /** Reads a pty's output as it comes, in chunks of any size; a sequence split across chunks is kept until it ends. */
 export class StatusReader {
-  private carry = ''
+  private readonly stream = new StatusStream(MOST)
 
   feed(chunk: string): Where[] {
-    const text = this.carry + chunk
-    this.carry = ''
     const out: Where[] = []
-    let from = 0
-    for (;;) {
-      const at = text.indexOf(START, from)
-      if (at < 0) {
-        const tail = text.slice(Math.max(from, text.length - START.length + 1))
-        const cut = [...Array(tail.length).keys()].map((i) => tail.slice(i)).find((one) => START.startsWith(one))
-        if (cut) this.carry = cut
-        break
-      }
-      const bodyAt = at + START.length
-      const st = text.indexOf('\u001b\\', bodyAt)
-      const bel = text.indexOf('\u0007', bodyAt)
-      const end = st < 0 ? bel : bel < 0 ? st : Math.min(st, bel)
-      if (end < 0) {
-        if (text.length - at <= MOST) this.carry = text.slice(at)
-        break
-      }
-      const where = readReport(text.slice(bodyAt, end))
+    for (const body of this.stream.feed(chunk)) {
+      const where = readReport(body)
       if (where) out.push(where)
-      from = end + (end === st ? 2 : 1)
     }
     return out
   }

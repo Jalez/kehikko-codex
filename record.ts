@@ -1,90 +1,29 @@
 import { reserveStart as reserve, releaseStart as release } from 'kehikot-agent-kit/record/attachment'
 import { pendingDecisions, readDecisions } from 'kehikot-agent-kit/run/decisions'
-import { type SpaceStep } from './spaces.ts'
-import { AttachmentConflict, assertAvailable, attachedIds, belonging, beside, isDetached, type AssignOptions, type BornAbout } from 'kehikot-agent-kit/record/belong'
-import { currentAt, listedAt } from 'kehikot-agent-kit/record/reads'
-import { restartOf } from 'kehikot-agent-kit/record/restart'
+import { AttachmentConflict, attachedIds, isDetached } from 'kehikot-agent-kit/record/belong'
+import { listedAt } from 'kehikot-agent-kit/record/reads'
 import { isCleared } from 'kehikot-agent-kit/record/runs'
-import { isKehikkoKey, placeKey, readPlaceKey, sortedParts, type Place } from './place.ts'
-import { type NamedPlace } from 'kehikot-agent-kit/run/place'
-import { type Places, type Result, besideOf, PLACE_TOKEN, type SessionEntry } from './recordModel.ts'
+import type { Places, Result } from './recordModel.ts'
+import { sessionRecords } from 'kehikot-agent-kit/record/sessions'
+import { ID } from './ids.ts'
 import { change, readPlaces } from './recordStorage.ts'
+
+export { currentAt, listedAt, isCleared, isDetached, type NamedPlace } from 'kehikot-agent-kit/record/sessions'
 export { PLACE_TOKEN, FILE, WHERE, type PlaceEntry, type SessionEntry, type KeptDecision, type Places, type Result } from './recordModel.ts'
 export { readPlaces, readSettings, readRefusedFolders, writeSettings, flushRecord, recordParses, IGNORE, projectRoot } from './recordStorage.ts'
-
 export type { Settings } from './settings.ts'
 
-/* Which places list a conversation, and which last opened it: indexed once per version of the record. */
-export { currentAt, listedAt }
-export type { NamedPlace } from 'kehikot-agent-kit/run/place'
+const records = sessionRecords(ID, { readPlaces, change }, {
+  selectRuns: true, retireIds: true, preserveRunFlags: true, disconnectByListing: true,
+})
+const { describe } = records
+export const {
+  sessionsAt, recordedIds, attach, rekey, homeOf, placeAt,
+  isPlaceless, byToken, unassigned, ignore, born, assign,
+  sighted, tokenFor, detach, disconnect, note, markSession,
+  markSessions, readsOnly, startedForSpace, recordedFolder,
+} = records
 
-/** The sessions recorded for one place, in the order they were added. */
-export function sessionsAt(places: Places, key: string): string[] {
-  return Object.hasOwn(places.places, key) ? [...(places.places[key]?.sessions ?? [])] : []
-}
-
-/**
- * Every session id the record names, at any place or in its list of sessions.
- * What is looked for outside the project's own folder when the project was
- * renamed (`sessions` in program.ts).
- */
-export function recordedIds(places: Places): string[] {
-  return [...new Set([...Object.keys(places.sessions), ...Object.values(places.places).flatMap((place) => place?.sessions ?? [])])]
-}
-
-/**
- * Record that a session belongs to a place. Adding one that is already there
- * changes nothing but the names beside the key, which are brought up to date.
- */
-export function attach(
-  projectPath: string | null | undefined,
-  place: NamedPlace,
-  id: string,
-  about: { label?: string; lastActive?: number } = {},
-  now = Date.now(),
-): Result<Places> {
-  return change(projectPath, (places) => {
-    const key = placeKey(place)
-    if (isDetached(places, id)) return false
-    assertAvailable(places, key, id)
-    const was = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-    places.places[key] = {
-      epic: place.epic,
-      parts: sortedParts(place.parts),
-      kehikko: beside(place.kehikko, place.kehikkoName ?? was?.kehikko?.name ?? '', place.kehikkoId ?? was?.kehikko?.id),
-      sessions: was?.sessions.includes(id) ? was.sessions : [...(was?.sessions ?? []), id],
-      /* Viewing history only. */
-      current: id,
-      /* Viewing a conversation here does not make it the place's own: that is a person's say (`assign`). */
-      ...(was?.own ? { own: was.own } : {}),
-    }
-    describe(places, id, about, now)
-  })
-}
-
-/**
- * Bringing an older file across to a kehikko's key — a step a page asked for once a host sent keys. Since
- * protocol 2.133.0 a place is filed by its space and an older entry is folded into its space's when the file
- * is read (`fold`), so it moves nothing and writes nothing; it still refuses what is not a key. `moved` is 0.
- */
-export function rekey(
-  projectPath: string | null | undefined,
-  kehikko: { key: string; name: string; id?: number },
-): Result<{ moved: number }> {
-  if (!isKehikkoKey(kehikko.key)) return { ok: false, error: 'That is not a kehikko’s key.' }
-  /* Looked at first without making a folder: most projects have nothing to move. */
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  /* Since protocol 2.133.0 a place is filed by its space: an entry under a row number is folded into its space's
-     when read (`fold`), so there is nothing left for this step to move. The door stays for pages that still ask. */
-  return { ok: true, value: { moved: 0 } }
-}
-
-/**
- * Repair an old subagent id to the top-level transcript confirmed by Codex.
- * Recheck ownership in the write itself, after the asynchronous transcript lookup.
- * A terminal switching to another chat is never evidence of this relationship.
- */
 export function follow(projectPath: string | null | undefined, from: string, to: string, about: { label?: string; lastActive?: number; expectedHome?: string | null } = {}): Result<Places> {
   if (from === to) return readPlaces(projectPath)
   return change(projectPath, (places) => {
@@ -139,46 +78,6 @@ export function follow(projectPath: string | null | undefined, from: string, to:
   }, true)
 }
 
-/* ------------------------------------------------------------------------ *
- * Where a conversation belongs, and a place's own
- * ------------------------------------------------------------------------ */
-
-/**
- * The place a conversation belongs to, as the record says — or null. A file
- * written before `home` existed says it too, when it can be read as a fact:
- * the one place that lists the conversation. Viewing a chat cannot resolve multiple listings.
- * One a person disconnected (`detached`) and nobody assigned since belongs
- * nowhere: no listing is read for it.
- */
-export function homeOf(places: Places, id: string): string | null {
-  const entry = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
-  const said = entry?.home
-  if (said && Object.hasOwn(places.places, said)) return said
-  /* A person took it off its place: it belongs nowhere, whatever an older listing still says. */
-  if (entry?.detached) return null
-  /* A task started with no place is listed, never filed: its listing is not read as its home (Jalez/kehikko#827). */
-  if (isPlaceless(places, id)) return null
-  /* The places that list it, from the record's index (`listedAt`): never a scan of every place for every conversation. */
-  const listing = listedAt(places, id)
-  if (listing.length === 1) return listing[0]!
-  return null
-}
-
-/**
- * The place a key names, with its kehikko: off an older key, else the one written beside the space's entry —
- * the kehikko it was last on, what a host and an agent are still told (protocol 2.133.0 files by the space).
- * Null for anything that is not a key.
- */
-export function placeAt(places: Places | null | undefined, key: string): (Omit<Place, 'space'> & { space: SpaceStep[] }) | null {
-  const place = readPlaceKey(key)
-  if (!place) return null
-  if (place.kehikko !== null) return place
-  const entry = places && Object.hasOwn(places.places, key) ? places.places[key] : undefined
-  return { ...place, kehikko: besideOf(entry?.kehikko) }
-}
-
-// History can outlive an attachment. Only the sole attached conversation
-// may represent the space to the host, even while another terminal is visible.
 export function unavailable(places: Places, id: string, fallback?: string): boolean {
   if (isDetached(places, id) || isCleared(places, id)) return true
   const home = homeOf(places, id)
@@ -192,7 +91,6 @@ export function unavailable(places: Places, id: string, fallback?: string): bool
   return !fallback || places.starting?.[fallback]?.handle !== id
 }
 
-/** A historical own pointer is used for display and deletion protection only. */
 export function ownOf(places: Places, key: string): string | null {
   const entry = Object.hasOwn(places.places, key) ? places.places[key] : undefined
   const ids = attachedIds(places, key)
@@ -200,254 +98,10 @@ export function ownOf(places: Places, key: string): string | null {
   return ids.length === 1 && !places.sessions[ids[0]!]?.task ? ids[0]! : null
 }
 
-/**
- * A task Kehikot started with no place (Jalez/kehikko#827): recorded as a task, with no home and not disconnected.
- * It is listed where it was opened and belongs nowhere until a person says (`assign`). A task started at a place
- * is born with its home, so only one started with none reads so.
- */
-export function isPlaceless(places: Places, id: string): boolean {
-  const entry = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
-  return Boolean(entry?.task && !entry.home && !entry.detached)
-}
-
-/** The conversation a token was given to, and where it belongs. Null for a token the record does not hold. */
-export function byToken(places: Places, token: string): { id: string; home: string | null } | null {
-  if (!PLACE_TOKEN.test(token)) return null
-  for (const [id, entry] of Object.entries(places.sessions)) if (entry.token === token) return { id, home: homeOf(places, id) }
-  return null
-}
-
-/**
- * The conversations the record has seen and that belong nowhere: started
- * outside, reported, not yet assigned — and not said to be no Kehikot
- * conversation at all (`ignore`).
- */
-export function unassigned(places: Places): string[] {
-  return Object.entries(places.sessions)
-    .filter(([id, entry]) => entry.seen && !entry.ignored && !homeOf(places, id))
-    .map(([id]) => id)
-}
-
-/**
- * A person's say: this conversation is not a Kehikot one. Recorded on its
- * entry (`ignored`), so it stays out of every list and every Inbox count
- * through restarts, and a later report of it changes nothing. Refused for one
- * that belongs to a place: that is undone by taking it off the place.
- */
-export function ignore(projectPath: string | null | undefined, id: string, now = Date.now()): Result<Places> {
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  const home = homeOf(read.value, id)
-  if (home) return { ok: false, error: 'That conversation belongs to a place already; take it off that place instead.' }
-  if (Object.hasOwn(read.value.sessions, id) && read.value.sessions[id]!.ignored) return read
-  return change(projectPath, (places) => {
-    describe(places, id, {}, now)
-    places.sessions[id]!.ignored = { at: new Date(now).toISOString() }
-  })
-}
-
-/* Where a conversation belongs (`born`, `assign`, `listAt`): the kit's, over this module's record. */
-const belong = belonging<Places>({ placeKey, describe })
-export { isDetached }
-
-/** Whether a run left its place's list once it ended done, and is not working again (the agent kit's). */
-export { isCleared }
-
-// Codex chooses the actual conversation id. Keep its temporary handle out
-// of history, but reserve the space durably before launching the terminal.
 export function reserveStart(project: string, key: string, handle: string, token: string | null): Result<Places> {
   return change(project, places => reserve(places, key, handle, token), true)
 }
 
 export function releaseStart(project: string, key: string, handle: string): Result<Places> {
   return change(project, places => release(places, key, handle), true)
-}
-
-/**
- * A conversation STARTED at a place: it belongs there from the first moment,
- * it is the place's own when the place had none, and it keeps its token.
- */
-export function born(
-  projectPath: string | null | undefined,
-  place: NamedPlace,
-  id: string,
-  token: string | null,
-  about: BornAbout = {},
-  now = Date.now(),
-): Result<Places> {
-  return change(projectPath, places => {
-    if (isDetached(places, id)) return false
-    belong.born(places, place, id, token, about, now)
-  }, true)
-}
-
-/**
- * A person's say: this conversation belongs to this place — by assigning one
- * that belonged nowhere, or by "Make this the kehikko's own". `own: true`
- * also makes it the place's own conversation. Written as asked; the place it
- * belonged to before keeps it in its list.
- */
-export function assign(
-  projectPath: string | null | undefined,
-  place: NamedPlace,
-  id: string,
-  options: AssignOptions = {},
-  now = Date.now(),
-): Result<Places> {
-  return change(projectPath, places => belong.assign(places, place, id, options, now), true)
-}
-
-/** A conversation this module did not start, reported by Codex: listed as not yet assigned until somebody says. */
-export function sighted(projectPath: string | null | undefined, id: string, via: 'hook' | 'agents', now = Date.now(), label = ''): Result<Places> {
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  const had = Object.hasOwn(read.value.sessions, id) ? read.value.sessions[id] : undefined
-  if (had?.seen || had?.ignored || homeOf(read.value, id)) return read
-  return change(projectPath, (places) => {
-    describe(places, id, { label }, now)
-    places.sessions[id]!.seen = { via, at: new Date(now).toISOString() }
-  })
-}
-
-/** Give a recorded conversation its token, when it has none. The token it has, either way. */
-export function tokenFor(projectPath: string | null | undefined, id: string, fresh: () => string): string | null {
-  const read = readPlaces(projectPath)
-  if (!read.ok) return null
-  const had = Object.hasOwn(read.value.sessions, id) ? read.value.sessions[id]?.token : undefined
-  if (had) return had
-  if (!Object.hasOwn(read.value.sessions, id)) return null
-  const token = fresh()
-  const written = change(projectPath, (places) => {
-    places.sessions[id]!.token = token
-  })
-  return written.ok ? token : null
-}
-
-/**
- * A person's say: this conversation is disconnected from its kehikko (the container's "Disconnect",
- * `/kehikot-here off`). It is taken off EVERY place's list — an older listing would otherwise be
- * read as its home (`homeOf`) — and marked `detached`, so that nothing files it anywhere again on
- * its own: not a reopen (`remember` in live.ts), not a live run (the doors' list), not a new id
- * (`follow`, `moveTo`). Only an explicit `assign` clears the mark. The session itself, and its
- * entry here, are kept.
- */
-export function detach(projectPath: string | null | undefined, key: string, id: string): Result<Places> {
-  if (!readPlaceKey(key)) return { ok: false, error: 'That is not a place this module wrote.' }
-  return disconnect(projectPath, id, Date.now(), key)
-}
-
-/** What `detach` does, for a conversation whatever place it is on: off every list, no home, `detached`. */
-export function disconnect(projectPath: string | null | undefined, id: string, now = Date.now(), expectedKey?: string): Result<Places> {
-  return change(projectPath, (places) => {
-    if (expectedKey && !attachedIds(places, expectedKey).includes(id)) throw new AttachmentConflict()
-    for (const entry of Object.values(places.places)) {
-      entry.sessions = entry.sessions.filter((one) => one !== id)
-      if (entry.current === id) delete entry.current
-      if (entry.own === id) delete entry.own
-    }
-    describe(places, id, {}, now)
-    const session = places.sessions[id]!
-    delete session.home
-    session.detached = new Date(now).toISOString()
-  }, true)
-}
-
-/**
- * Bring what is known about a recorded session up to date. Does nothing —
- * and writes nothing — for a session no place lists, or when nothing differs.
- */
-export function note(
-  projectPath: string | null | undefined,
-  id: string,
-  about: { label?: string; lastActive?: number },
-): Result<Places> {
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  const was = Object.hasOwn(read.value.sessions, id) ? read.value.sessions[id] : undefined
-  if (!was) return read
-  const label = about.label || was.label
-  const lastActive = about.lastActive ? new Date(about.lastActive).toISOString() : was.lastActive
-  if (label === was.label && lastActive === was.lastActive) return read
-  return change(projectPath, (places) => describe(places, id, about))
-}
-
-function describe(places: Places, id: string, about: { label?: string; lastActive?: number }, now = Date.now()): void {
-  const was = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
-  places.sessions[id] = {
-    added: was?.added ?? new Date(now).toISOString(),
-    label: about.label || was?.label || '',
-    lastActive: about.lastActive ? new Date(about.lastActive).toISOString() : (was?.lastActive ?? null),
-    ...(was?.home ? { home: was.home } : {}),
-    ...(was?.token ? { token: was.token } : {}),
-    ...(was?.seen ? { seen: was.seen } : {}),
-    ...(was?.ignored ? { ignored: was.ignored } : {}),
-    ...(was?.detached ? { detached: was.detached } : {}),
-    ...(was?.background ? { background: was.background } : {}),
-    ...(was?.working ? { working: was.working } : {}),
-    ...(was?.looked ? { looked: was.looked } : {}),
-    ...restartOf(was),
-    ...(was?.stated ? { stated: was.stated } : {}),
-    ...(was?.resumed ? { resumed: was.resumed } : {}),
-    ...(was?.cutOff ? { cutOff: was.cutOff } : {}),
-    ...readDecisions(was),
-    ...(was?.step ? { step: was.step } : {}),
-    ...(was?.prepare ? { prepare: true as const } : {}),
-    ...(was?.task ? { task: true as const } : {}),
-    ...(was?.kept ? { kept: true as const } : {}),
-    ...(was?.cleared ? { cleared: was.cleared } : {}),
-    ...(was?.title ? { title: was.title } : {}),
-    ...(was?.folder ? { folder: was.folder } : {}),
-  }
-}
-
-/**
- * Change what is kept about one recorded session — its background, working, resumed and cut-off
- * marks — and write only when `edit` says it changed something. Nothing for a session the record
- * does not hold.
- */
-export function markSession(projectPath: string | null | undefined, id: string, edit: (entry: SessionEntry) => boolean): Result<Places> {
-  const read = readPlaces(projectPath)
-  if (!read.ok) return read
-  if (!Object.hasOwn(read.value.sessions, id)) return read
-  /* Asked of a copy first, so that a change of nothing writes nothing. */
-  const trial = structuredClone(read.value.sessions[id]!)
-  if (!edit(trial)) return read
-  return change(projectPath, (places) => {
-    if (!Object.hasOwn(places.sessions, id)) return false
-    return edit(places.sessions[id]!)
-  })
-}
-
-/** `markSession` for several sessions at once: one write for all of them. */
-export function markSessions(projectPath: string | null | undefined, edits: ReadonlyMap<string, (entry: SessionEntry) => boolean>): Result<Places> {
-  if (edits.size === 0) return readPlaces(projectPath)
-  return change(projectPath, (places) => {
-    let changed = false
-    for (const [id, edit] of edits) if (Object.hasOwn(places.sessions, id) && edit(places.sessions[id]!)) changed = true
-    return changed
-  })
-}
-
-/** Protocol 2.126.0: whether the record says this conversation only reads. False for one it does not hold, or cannot read. */
-export function readsOnly(projectPath: string, id: string | null | undefined): boolean {
-  if (!id) return false
-  const read = readPlaces(projectPath)
-  return read.ok && Object.hasOwn(read.value.sessions, id) && read.value.sessions[id]!.prepare === true
-}
-
-/** Whether the record says Kehikot started this conversation for a space (`task`). False for one it does not hold, or cannot read. */
-export function startedForSpace(projectPath: string, id: string | null | undefined): boolean {
-  if (!id) return false
-  const read = readPlaces(projectPath)
-  return read.ok && Object.hasOwn(read.value.sessions, id) && read.value.sessions[id]!.task === true
-}
-
-/**
- * The folder a recorded conversation was started in (`folder`, the kit's `folderOf`), or null: one started in the
- * project, or before a module took a folder. What the kit's `inFolders` asks of each conversation.
- */
-export function recordedFolder(projectPath: string | null | undefined, id: string): string | null {
-  const read = readPlaces(projectPath)
-  if (!read.ok || !Object.hasOwn(read.value.sessions, id)) return null
-  return read.value.sessions[id]!.folder ?? null
 }

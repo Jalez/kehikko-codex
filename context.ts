@@ -1,32 +1,23 @@
+import { deliverContext, promptNotes } from 'kehikot-agent-kit/record/context-history'
+import { fileConversation, retryFiling, contextRequest, filedPlace, childContext, type EditFiles, type GuardCache, mainContext, sessionGuards, childNotes, named as namedPlace, whereNow as resolvePlace } from 'kehikot-agent-kit/record/context-place'
 import { checkPosting, type Posting, type PostingAsked } from 'kehikot-agent-kit/serve/posting'
 import { spaceOf } from 'kehikot-agent-kit/page/place'
 import { subSpacesNote } from 'kehikot-agent-kit/serve/sub-spaces'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
 import { checkToolCall, checkoutOf } from 'kehikot-module-protocol/serve'
-import { doorCarriesPlace, guardSays, toolReading, sessionNotes, subagentNotes, type NotesPlace, type PlacedGuard, type WorkQueue } from 'kehikot-module-protocol'
+import { guardSays, toolReading, type PlacedGuard, type WorkQueue } from 'kehikot-module-protocol'
 import { placeKey } from './place.ts'
 import { folderOf, postingPort } from './posting.ts'
 import { BOOT, restartedSince } from './restarted.ts'
 import { restartNote, unguardedSaid } from './workQueue.ts'
 import { kitSkills, skillsText } from './skills.ts'
 import { PLACE_TOKEN, unavailable, born, byToken, homeOf, isPlaceless, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
-import { type ContextNeeds, FILE_TRIES, FILE_EVERY, type HookAnswer, EVENTS, readTold, SELF, heldFor, type Said, SAID_CHANGES, writeTold, type Started } from './contextHistory.ts'
+import { type ContextNeeds, FILE_TRIES, FILE_EVERY, type HookAnswer, EVENTS, readTold, SELF, heldFor, type Started } from './contextHistory.ts'
 export { type Started, type ContextNeeds, type ContextEvent, type HookAnswer, type Told, type Said, SELF, RESEARCH_LINE, readTold, boardToldOf, toldWords } from './contextHistory.ts'
 
 /** A place filed under a key, with the names the record and the place it was started at know it by. */
 function named(key: string, places: Places, started: NamedPlace): NamedPlace | null {
-  const read = placeAt(places, key)
-  /* The kehikko it was started on, when the record has none beside the space's key yet. */
-  const place = read && read.kehikko === null && placeKey(started) === key ? { ...read, kehikko: started.kehikko } : read
-  if (!place) return null
-  const entry = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-  const same = placeKey(started) === key
-  return {
-    ...place,
-    ...(entry?.kehikko?.name || (same && started.kehikkoName) ? { kehikkoName: entry?.kehikko?.name || started.kehikkoName } : {}),
-    ...(same && started.partNames ? { partNames: started.partNames } : {}),
-  }
+  return namedPlace(key, places, started, placeAt, placeKey)
 }
 
 /**
@@ -35,54 +26,19 @@ function named(key: string, places: Places, started: NamedPlace): NamedPlace | n
  * filed now, or a sub-agent's thread whose conversation is filed already.
  */
 export async function autoFile(projectPath: string, place: NamedPlace, said: string, token: string, needs: ContextNeeds): Promise<boolean> {
-  const read = readPlaces(projectPath)
-  if (!read.ok || leftAlone(read.value, said)) return false
-  /* What it settles as: a sub-agent's thread (a hook run inside it) is the conversation that spawned it. */
-  const session = await needs.program.settled(projectPath, said, 0)
-  if (!session || needs.current?.() === false) return false
-  /* A sub-agent's thread whose conversation is filed already, or kept out: nothing is left to file, nor to wait for. */
-  if (session !== said && leftAlone(read.value, session)) return true
-  /* One token, one conversation: a conversation cleared into a new one in the same process is filed without it. */
-  const free = !byToken(read.value, token)
-  const before = ownOfKey(read.value, placeKey(place))
-  /* A task started with no place is listed where it opened and nothing more (Jalez/kehikko#827). */
-  const written = born(projectPath, place, session, free ? token : null, needs.startedOf(token)?.placeless ? { placeless: true } : {})
-  if (!written.ok) {
-    needs.log(`codex: ${session} could not be filed under the place it was started at — ${written.error}`)
-    return false
-  }
-  needs.log(`codex: ${session} filed under the place it was started at${before ? '' : ', as its kehikko’s own (it had none)'} — no $kehikot-here needed`)
-  needs.told(projectPath, { key: placeKey(place), session })
-  return true
+  return fileConversation({
+    projectPath, place, said, token, read: readPlaces(projectPath), needs, byToken, placeKey, born, homeOf, isPlaceless,
+    settled: () => needs.program.settled(projectPath, said, 0),
+    current: () => needs.current?.() !== false,
+    placeless: () => needs.startedOf(token)?.placeless === true, prefix: 'codex', command: '$kehikot-here',
+  })
 }
-
-/** A place as the notes say it: the folder, the space (or, from an older host, the epic and parts by id and name), the kehikko by key and name. */
-function notesPlace(projectPath: string, place: NamedPlace): NotesPlace {
-  const kehikko = place.kehikko ? ('key' in place.kehikko ? place.kehikko.key : String(place.kehikko.id)) : null
-  return {
-    project: projectPath,
-    epic: place.epic,
-    parts: place.parts.map((id, i) => ({ id, ...(place.partNames?.[i] ? { name: place.partNames[i] } : {}) })),
-    kehikko: kehikko ? { key: kehikko, ...(place.kehikkoName ? { name: place.kehikkoName } : {}) } : null,
-    ...(place.space?.length ? { space: place.space.map((step) => ({ ...step })) } : {}),
-  }
-}
-
-/** Filed already, or kept out of filing by a person: never filed by itself. */
-function leftAlone(places: Places, id: string): boolean {
-  const entry = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
-  return Boolean(homeOf(places, id) || entry?.ignored || entry?.detached || isPlaceless(places, id))
-}
-
-const ownOfKey = (places: Places, key: string): string | null => (Object.hasOwn(places.places, key) ? (places.places[key]?.own ?? places.places[key]?.current ?? null) : null)
 
 /** File it now, or a moment later while Codex writes its record of the prompt just sent. */
 async function fileSoon(projectPath: string, place: NamedPlace, session: string, token: string, needs: ContextNeeds, left = FILE_TRIES): Promise<void> {
   if (await autoFile(projectPath, place, session, token, needs) || needs.current?.() === false) return
-  const read = readPlaces(projectPath)
-  const entry = read.ok && Object.hasOwn(read.value.sessions, session) ? read.value.sessions[session] : undefined
-  if (left <= 1 || !needs.later || (read.ok && homeOf(read.value, session)) || entry?.ignored || entry?.detached) return
-  needs.later(() => void fileSoon(projectPath, place, session, token, needs, left - 1).catch(() => {}), FILE_EVERY)
+  retryFiling(readPlaces(projectPath), session, left, needs, homeOf,
+    () => fileSoon(projectPath, place, session, token, needs, left - 1), FILE_EVERY)
 }
 
 /**
@@ -90,18 +46,12 @@ async function fileSoon(projectPath: string, place: NamedPlace, session: string,
  * what it is to be told — everything at a start, what changed at a prompt, or nothing (null).
  */
 export async function context(asked: { event: string; session: string; token: string | null }, needs: ContextNeeds): Promise<HookAnswer | null> {
-  const event = EVENTS.find((one) => one === asked.event)
-  const { session, token } = asked
-  if (!event || !needs.program.isId(session) || !token || !PLACE_TOKEN.test(token)) return null
-  if (event === 'SubagentStart') return subagentContext(session, token, needs)
-  const started = needs.startedOf(token)
-  if (!started) return null
-  const root = projectRoot(started.projectPath)
-  if (!root.ok) return null
-  const projectPath = root.value
+  const request = contextRequest(asked, EVENTS, needs, PLACE_TOKEN, projectRoot)
+  if (!request) return null
+  const { event, session, token } = request
+  if (request.child) return subagentContext(session, token, needs)
+  const { started, projectPath } = request
 
-  /* Between tool calls (#558): nothing to file, and the host is asked only when there may be news. */
-  if (event === 'PostToolUse' && needs.between && !needs.between.due(token, projectPath)) return null
   /* A prompt was sent: the conversation exists, or is about to. A start of one the record holds already (resumed, woken) is filed at once. */
   if (event === 'UserPromptSubmit') await fileSoon(projectPath, started.place, session, token, needs)
   else if (event !== 'PostToolUse') await autoFile(projectPath, started.place, session, token, needs)
@@ -115,43 +65,10 @@ export async function context(asked: { event: string; session: string; token: st
   /* What the host had for it is handed now; between tool calls it waits for a knock or the minute again. */
   if (answer) needs.between?.told(token)
 
-  /* The words are the protocol's, the same for every agent module; this module only delivers them. */
-  const file = needs.toldFile(token)
-  const told = readTold(file)
-  /* The skills it was given at its start (skills.ts), while its folder is there: what the notes may say it has. */
-  const kit = needs.kitOf?.(token) ?? null
-  const listed = kit ? kitSkills(kit) : null
-  const notes = sessionNotes(
-    {
-      place: place ? notesPlace(projectPath, place) : null,
-      /* A kehikko this record names only by its old row number was not asked about: its modules are read_canvas's to say. */
-      modules: place?.kehikko && !kehikko ? null : (answer?.modules ?? null),
-      absent: answer?.absent ?? null,
-      hostDoor,
-      self: SELF,
-      connected: needs.doorsOf(token),
-      key,
-      /* Unread messages from other agent sessions, handed by the host and now delivered (protocol 2.41.0). */
-      messages: answer?.messages ?? null,
-      messagesMore: answer?.messagesMore ?? 0,
-      /* Only a door that carries the token lists the message tools; one without is told so, and how to get them (protocol 2.66.0, Jalez/kehikko-claude#80). */
-      messaging: answer?.messages ? { session, listed: doorCarriesPlace(needs.doorsOf(token), SELF) } : null,
-      /* The person's standing permission to act on messages (protocol 2.43.0), this project's setting. */
-      actOnMessages: readSettings(projectPath).actOnMessages,
-      /* The skills it has (protocol 2.44.0): unknown without its folder, then the host's lists are said as they are. */
-      holds: listed ? heldFor(listed, answer) : null,
-      /* The skills the person wrote for this kehikko (protocol 2.53.0): installed at the start; one added since is said with where to read it. */
-      kehikkoSkills: place?.kehikko && !kehikko ? null : (answer?.kehikkoSkills ?? null),
-      /* Kehikot's own changes for agents (protocol 2.62.0); each module's are on it in `modules`. Said once after an update. */
-      host: answer?.host ?? null,
-      /* The project's notice board (protocol 2.114.0): what other sessions and the person say is true there now, quoted, to read. Whole at a start, then each change once. */
-      board: answer?.notices ?? null,
-    },
-    event === 'SessionStart' ? 'start' : 'prompt',
-    told,
-  )
-  /* A session that outlived a restart of this module (and so of its door, and likely Kehikot's) is told once, at its first prompt after it, that its tools may be gone and how to hand heavy work to the work queue from the shell, when one is provided (restarted.ts, workQueue.ts). Marked at a start too: a session started, resumed or woken now has its tools. */
-  const restarted = restartedSince(join(dirname(file), 'boot'), needs.boot ?? BOOT)
+  const { file, told, listed, notes, restarted } = promptNotes({
+    projectPath, session, token, needs, SELF, place, key, kehikko, answer, hostDoor, readSettings, event,
+    kitSkills, restartedSince, boot: BOOT, held: (listed) => heldFor(listed, answer),
+  })
   const note = event === 'UserPromptSubmit' && restarted ? restartNote((await needs.workQueue?.().catch(() => null)) ?? null, RECONNECT) : null
   if (needs.current?.() === false) return null
   let text = notes.text
@@ -162,18 +79,10 @@ export async function context(asked: { event: string; session: string; token: st
     if (needs.current?.() === false) return null
     if (subSpaces) text = `${text}\n${subSpaces}`
   }
-  if (notes.kind === 'start') {
-    /* And the skills it was given, each a `$name` it can call (skills.ts): at every start, since a
-       compaction or a /clear leaves the model without the list it was told before — and a
-       kehikko-bound skill goes on only where this list names it (`guarded`). How Codex is given
-       skills, not what it is told about the modules: Claude Code lists a plugin's skills itself. */
-    const catalog = listed ? skillsText(listed) : null
-    if (catalog) text = `${text}\n\n${catalog}`
-  }
-  const at = Date.now()
-  const said: Said = notes.kind === 'start' || !told?.said ? { start: { at, text }, changes: [] } : { start: told.said.start, changes: [...told.said.changes, { at, text }].slice(-SAID_CHANGES) }
-  writeTold(file, { ...notes.told, said })
-  return { hookSpecificOutput: { hookEventName: event, additionalContext: note ? `${text}\n\n${note}` : text } }
+  return deliverContext({
+    event, notes, file, told, text, note,
+    catalog: () => listed ? skillsText(listed) : null,
+  })
 }
 
 function currentPlace(projectPath: string, session: string, started: Started) {
@@ -181,18 +90,11 @@ function currentPlace(projectPath: string, session: string, started: Started) {
   const read = readPlaces(projectPath)
   const places = read.ok ? read.value : null
   if (!places || unavailable(places, session, placeKey(started.place))) return null
-  const home = homeOf(places, session)
-  const entry = places && Object.hasOwn(places.sessions, session) ? places.sessions[session] : undefined
-  return home && places ? named(home, places, started.place) : entry?.detached || entry?.ignored ? null : started.place
+  return filedPlace(places, session, started.place, homeOf, named)
 }
 
 async function contextAt(projectPath: string, session: string, started: Started, token: string, needs: ContextNeeds) {
-  const place = currentPlace(projectPath, session, started)
-  const key = place ? placeKey(place) : null
-
-  const kehikko = place?.kehikko && 'key' in place.kehikko ? place.kehikko.key : null
-  const answer = place ? await needs.host({ projectPath, projectId: started.projectId, token, kehikko, messages: true, notices: true }).catch(() => null) : null
-  const hostDoor = answer?.doors.find((door) => door.module === 'kehikko')?.name ?? null
+  const { place, key, kehikko, answer, hostDoor } = await mainContext(projectPath, started.projectId, token, needs, currentPlace(projectPath, session, started), placeKey)
   return { place, key, kehikko, answer, hostDoor }
 }
 
@@ -208,19 +110,6 @@ export const RECONNECT: string | null = null
  * Subagents and guards (protocol 2.61.0)
  * ------------------------------------------------------------------------ */
 
-/** Where the conversation behind a token belongs now, as `context` reads it, without filing anything. Null when it belongs nowhere. */
-function whereNow(session: string, token: string, needs: Pick<ContextNeeds, 'startedOf'>): { projectPath: string; started: Started; place: NamedPlace; kehikko: string | null } | null {
-  const started = needs.startedOf(token)
-  if (!started) return null
-  const root = projectRoot(started.projectPath)
-  if (!root.ok) return null
-  const projectPath = root.value
-  const place = currentPlace(projectPath, session, started)
-  if (!place) return null
-  const kehikko = place.kehikko && 'key' in place.kehikko ? place.kehikko.key : null
-  return { projectPath, started, place, kehikko }
-}
-
 /**
  * What a subagent the session starts is told (Codex's `SubagentStart`, through `context.sh`; Codex
  * hands a subagent's hooks the parent conversation's `session_id`, and adds `additionalContext` to
@@ -231,33 +120,17 @@ function whereNow(session: string, token: string, needs: Pick<ContextNeeds, 'sta
  * Nothing is kept of what was said.
  */
 async function subagentContext(session: string, token: string, needs: ContextNeeds): Promise<HookAnswer | null> {
-  const where = whereNow(session, token, needs)
+  const where = resolvePlace(session, token, needs, projectRoot, currentPlace)
   if (!where) return null
-  const { projectPath, started, place, kehikko } = where
-  const answer = await needs.host({ projectPath, projectId: started.projectId, token, kehikko, messages: false, notices: true }).catch(() => null)
+  const { projectPath, place, kehikko } = where
+  const answer = await childContext(needs, token, where)
   if (needs.current?.() === false) return null
   if (answer) needs.keepGuards?.(token, answer.guards ?? [])
   const unread = place.kehikko && !kehikko
   const kit = needs.kitOf?.(token) ?? null
   const listed = kit ? kitSkills(kit) : null
-  const text = subagentNotes(
-    {
-      place: notesPlace(projectPath, place),
-      modules: unread ? null : (answer?.modules ?? null),
-      absent: answer?.absent ?? null,
-      hostDoor: answer?.doors.find((door) => door.module === 'kehikko')?.name ?? null,
-      self: SELF,
-      holds: listed ? heldFor(listed, answer) : null,
-      kehikkoSkills: unread ? null : (answer?.kehikkoSkills ?? null),
-      /* Kehikot's own changes for agents (protocol 2.62.0), told to a subagent as to its session. */
-      host: answer?.host ?? null,
-      /* The project's notice board (protocol 2.114.0): a subagent edits files too. Nothing is kept as told. */
-      board: answer?.notices ?? null,
-    },
-    answer?.guards ?? null,
-    /* What the session was last told: what changed since then is said to the subagent too (protocol 2.62.0). Nothing is written. */
-    readTold(needs.toldFile(token)),
-  )
+  const text = childNotes(projectPath, place, Boolean(unread), answer, SELF,
+    () => listed ? heldFor(listed, answer) : null, () => readTold(needs.toldFile(token)))
   return text ? { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: text } } : null
 }
 
@@ -303,10 +176,7 @@ export function guardAnswer(input: unknown, guards: readonly PlacedGuard[], dire
 export const CLI = 'codex'
 
 /** What the answer reads of this computer: the home folder for `~/` patterns, and which kind of git checkout a file is in (`checkoutOf`). */
-export interface EditFiles {
-  home: string | null
-  checkoutOf(path: string): 'main' | 'linked' | null
-}
+export type { EditFiles } from 'kehikot-agent-kit/record/context-place'
 
 export const EDIT_FILES: EditFiles = {
   home: homedir(), // kehikot-storage: allow read-only: the home folder an edit guard's ~/ patterns name
@@ -341,11 +211,7 @@ export function unguardedHook(queue: WorkQueue | null): string {
 /** A command that may post was checked and runs as written. The session's hook lets such a command run on nothing less: not on an empty answer, not on none. */
 export const CLEAR = { clear: true } as const
 
-export interface GuardNeeds extends Pick<ContextNeeds, 'program' | 'startedOf' | 'host'> {
-  /** The guards kept for a token's session, and when; null when none are kept. */
-  keptGuards(token: string): { at: number; guards: PlacedGuard[] } | null
-  keepGuards(token: string, guards: PlacedGuard[]): void
-  now?(): number
+export interface GuardNeeds extends Pick<ContextNeeds, 'program' | 'startedOf' | 'host'>, GuardCache {
   /** Whether a command posts a text that names another project of the person's (the kit's `checkPosting`). */
   posting?(command: string, cwd: string | null, vars: PostingAsked['vars']): Promise<Posting>
 }
@@ -374,17 +240,8 @@ export async function guard(asked: { session: string; token: string | null; inpu
     if (posting.action === 'refuse') return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: posting.why } }
     if (posting.action === 'unknown') return UNKNOWN
   }
-  const now = needs.now?.() ?? Date.now()
-  const kept = needs.keptGuards(token)
-  let guards = kept && now - kept.at < GUARDS_FRESH_MS ? kept.guards : null
-  if (guards === null) {
-    const where = whereNow(session, token, needs)
-    const answer = where ? await needs.host({ projectPath: where.projectPath, projectId: where.started.projectId, token, kehikko: where.kehikko, messages: false }).catch(() => null) : null
-    /* The session has a place, the host did not answer (Kehikot restarting) and nothing was kept: not known, so not "no guards". guard.sh asks again. */
-    if (where && !answer && !kept) return UNKNOWN
-    guards = answer ? (answer.guards ?? []) : (kept?.guards ?? [])
-    needs.keepGuards(token, guards)
-  }
+  const guards = await sessionGuards(token, needs, GUARDS_FRESH_MS, () => resolvePlace(session, token, needs, projectRoot, currentPlace))
+  if (!guards) return UNKNOWN
   return guardAnswer(asked.input, guards, Boolean(asked.direct), token) ?? (asked.posting?.sure && typeof command === 'string' ? CLEAR : null)
 }
 
