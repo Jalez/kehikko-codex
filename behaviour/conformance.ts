@@ -73,8 +73,6 @@ export const conformanceSteps = agentConformanceSteps(async () => {
     start: startThroughTheDoor, resume: resumed, heldToReading,
     reportWithinMs: 30_000,
   })
-  const { tasks } = options
-  if (!tasks) throw new Error('The agent.tasks scenarios require a task fixture')
   return { ...options, tasks }
 })
 
