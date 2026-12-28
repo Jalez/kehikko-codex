@@ -22,7 +22,8 @@ framing it: a session belongs to a project, and only a host says which.
 - **One Codex chat per project and space.** This includes Root. Windows and kehikkos showing the
   same space share one terminal, even before the first prompt. After a restart Codex resumes the
   recorded chat by ID. If the transcript is missing, the module keeps the attachment and reports
-  the failure. Other agent modules have independent attachments.
+  the failure. Retry to recover the same chat, or disconnect it from the space without opening it.
+  Disconnect leaves the Codex rollout in place and never archives it. Other agent modules have independent attachments.
 - **Choosing a chat.** When older records list several attached Codex chats, use **Choose a conversation**
   to confirm which one to keep. The others disconnect and their transcripts stay on disk. A changed
   list requires a fresh choice. Opening a chat for inspection, switching terminals or using Codex’s

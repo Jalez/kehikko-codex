@@ -14,7 +14,7 @@ export { readPlaces, readSettings, readRefusedFolders, writeSettings, flushRecor
 export type { Settings } from './settings.ts'
 
 const records = sessionRecords(ID, { readPlaces, change }, {
-  selectRuns: true, retireIds: true, preserveRunFlags: true, disconnectByListing: true,
+  durableViews: true, selectRuns: true, retireIds: true, preserveRunFlags: true, disconnectByListing: true,
 })
 const { describe } = records
 export const {

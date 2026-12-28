@@ -66,6 +66,17 @@ test('missing rollout never falls back to fresh after blank reconnect', async ()
     const { open, commands } = adapter(world)
     expect(await open(root, id)).toHaveProperty('code')
     expect(await open(second)).toHaveProperty('code')
+    const key = placeKey(root)
+    expect(change(world.project, places => {
+      places.sessions[id]!.stated = { state: 'needs-you', since: 1 }
+    }).ok).toBe(true)
+    const result = await answer('POST', '/api/detach', new URLSearchParams(), {
+      projectPath: world.project, key, session: id,
+    }, TICKET)
+    expect(result?.body).toMatchObject({ ok: true })
+    const disk = JSON.parse(readFileSync(join(world.project, '.kehikot', 'codex', 'places.json'), 'utf8'))
+    expect(isDetached(disk, id)).toBe(true)
+    expect(disk.places[key]?.sessions ?? []).not.toContain(id)
     expect(commands).toHaveLength(0)
   } finally { flushRecord(); await world.end() }
 })
