@@ -165,6 +165,7 @@ async function questions(w: CodexWorld) {
 export const decisionSteps = defineSteps<CodexWorld>(step => {
   const usage = new WeakMap<CodexWorld, Awaited<ReturnType<typeof usageCase>>>()
   step('two conversations report different Codex usage windows', async w => { usage.set(w, await usageCase(w)) })
+  step('after exit only fresh usage for the same account clears the error before retry', async w => usage.get(w)!.recover())
   step('only the exhausted conversation stays in the Inbox across restart', async w => usage.get(w)!.restore())
   step('the limit clears on reset or a fresh available window', async w => usage.get(w)!.reset())
   const cases = new WeakMap<CodexWorld, Awaited<ReturnType<typeof questions>>>()
@@ -184,9 +185,10 @@ export const decisionSteps = defineSteps<CodexWorld>(step => {
 async function usageCase(w: CodexWorld) {
   const project = w.project
   let now = Math.floor(Date.now() / 1000) * 1000
+  let exit!: (event: { exitCode: number }) => void
   const make = () => new Runs({
     program: { ...PROGRAM, active: async () => ({ known: true, active: [] }) },
-    spawn: () => ({ pid: 0, write() {}, resize() {}, kill() {}, onData() {}, onExit() {} }),
+    spawn: () => ({ pid: 0, write() {}, resize() {}, kill() {}, onData() {}, onExit(listener) { exit = listener } }),
     port: () => 9, doors: async () => [], place: async () => null,
     now: () => now, screen: headless, every: null, watchEvery: null, meterEvery: null,
   })
@@ -217,8 +219,50 @@ async function usageCase(w: CodexWorld) {
   await runs.meters()
   const limited = async () => (await runs.inboxOf(project)).filter(row => row.event === 'out-of-usage').map(row => row.session)
   return {
+    async recover() {
+      const error = { type: 'error', code: 'usage_limit_exceeded', account_id: 'one' }
+      const fresh = { ...window(10), account_id: 'one' }
+      now += 1000
+      a.emit(window(10))
+      a.emit(error)
+      await runs.meters()
+      expect(await limited()).toEqual([a.session])
+      exit({ exitCode: 1 })
+      const other = await runs.open({
+        what: 'session', projectPath: project, session: b.session, cols: 80, rows: 24,
+        place: { epic: 'billing', parts: [], kehikko: { key: 'k1a2b3c4' } },
+      }, { output() {}, say() {}, close() {} })
+      if ('code' in other) throw new Error(other.why)
+      other.viewers.clear()
+      now += 1000
+      b.emit({ ...fresh, account_id: 'two' })
+      b.emit({ ...fresh, rate_limits: { primary: { used_percent: 5 } } })
+      await runs.meters()
+      expect(await limited()).toEqual([a.session])
+      b.emit(fresh)
+      now -= 1500
+      b.emit({ ...error })
+      now += 1500
+      await Promise.all([runs.meters(), runs.meters()])
+      expect(await limited()).toEqual([])
+      runs = make()
+      expect(await limited()).toEqual([])
+      now += 1000
+      a.emit(window(10))
+      a.emit(error)
+      runs = make()
+      expect(await limited()).toEqual([a.session])
+      now += 900_000
+      await runs.meters()
+      expect(await limited()).toEqual([])
+      runs = make()
+      expect(await limited()).toEqual([])
+    },
     async restore() {
       expect(await limited()).toEqual([a.session])
+      a.emit({ type: 'error', code: 'usage_limit_exceeded' })
+      a.emit({ type: 'token_count', rate_limits: { primary: { used_percent: 5 } } })
+      exit({ exitCode: 1 })
       a.emit({ type: 'task_started' })
       runs = make()
       expect(await limited()).toEqual([a.session])
@@ -229,6 +273,9 @@ async function usageCase(w: CodexWorld) {
       expect(await limited()).toEqual([])
       a.emit({ type: 'error', codex_error_info: 'usage_limit_exceeded' })
       runs = make()
+      expect(await limited()).toEqual([a.session])
+      a.emit({ type: 'token_count', rate_limits: { primary: { used_percent: 5 } } })
+      await runs.meters()
       expect(await limited()).toEqual([a.session])
       a.emit(window(10))
       await runs.meters()

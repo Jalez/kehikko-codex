@@ -73,9 +73,16 @@ export interface Compaction {
   after: number | null
 }
 
+export interface LimitReading {
+  account: string | null
+  window: 'primary' | 'secondary' | 'error'
+  at: number
+  until: number | null // null means available
+}
+
 /** What the rows read so far say. Kept as it is between reads of a growing transcript. */
 export interface Gauge {
-  limit?: { since: number; until: number | null } | null
+  limits?: LimitReading[]
   model: string | null
   usage: Usage | null
   /** The last request's tokens in the window. */
@@ -124,16 +131,36 @@ export function readRow(gauge: Gauge, row: Record<string, unknown>): Gauge {
     const limits = payload.rate_limits as Record<string, unknown> | undefined
     const explicit = payload.type === 'error' && (payload.codex_error_info === 'usage_limit_exceeded' || payload.code === 'usage_limit_exceeded')
     if (explicit || (payload.type === 'token_count' && limits && (!limits.limit_id || limits.limit_id === 'codex'))) {
-      const windows = [limits?.primary, limits?.secondary].filter((w): w is Record<string, number> =>
-        !!w && typeof w === 'object' && 'used_percent' in w && typeof w.used_percent === 'number' && w.used_percent >= 0)
-      const full = windows.filter(w => w.used_percent! >= 100)
-      if (explicit || full.length) {
-        const resets = full.map(w => count(w.resets_at) * 1000)
-        const prior = gauge.limit
-        const until = resets.length ? (resets.includes(0) ? null : Math.max(...resets))
-          : count(payload.resets_at) * 1000 || (prior?.until && prior.until > at ? prior.until : null)
-        gauge = { ...gauge, limit: { since: prior && (!prior.until || prior.until > at) ? prior.since : at, until } }
-      } else if (windows.length) gauge = { ...gauge, limit: null }
+      const id = limits?.account_id ?? payload.account_id
+      const account = typeof id === 'string' && id.trim() ? id : null
+      const readings = [...gauge.limits ?? []]
+      const record = (window: LimitReading['window'], full: boolean, reset?: unknown) => {
+        const index = readings.findIndex(r => r.account === account && r.window === window)
+        const prior = readings[index]
+        if (prior && prior.at > at) return
+        // Without a reset, let the host retry after 15 minutes. Replaying
+        // the transcript on restart must never extend that deadline.
+        const until = full ? count(reset) * 1000 || (prior?.until && prior.until > at ? prior.until : at + 900_000) : null
+        readings[index < 0 ? readings.length : index] = { account, window, at, until }
+      }
+      if (explicit) {
+        // The CLI can echo an exhausted window as a generic error.
+        // Keep its advertised reset instead of adding a second deadline.
+        const known = readings.some(r => r.account === account && r.window !== 'error' && r.until && r.until > at)
+        if (!known || count(payload.resets_at)) record('error', true, payload.resets_at)
+      } else {
+        let available = 0
+        for (const window of ['primary', 'secondary'] as const) {
+          const value = limits?.[window] as Record<string, unknown> | undefined
+          const used = value?.used_percent
+          if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) continue
+          record(window, used >= 100, value?.resets_at)
+          if (used < 100) available++
+        }
+        // An error names no window. Only a complete snapshot refutes it.
+        if (available === 2) record('error', false)
+      }
+      gauge = { ...gauge, limits: readings }
     }
   }
   if (row.type === 'event_msg' && payload.type === 'token_count' && payload.info && typeof payload.info === 'object') {

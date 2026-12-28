@@ -28,3 +28,8 @@ Feature: Keep each decision until the person addresses it
     Given two conversations report different Codex usage windows
     Then only the exhausted conversation stays in the Inbox across restart
     And the limit clears on reset or a fresh available window
+
+  @UC-CODEX-13
+  Scenario: Recovery follows the account across conversations and restarts
+    Given two conversations report different Codex usage windows
+    Then after exit only fresh usage for the same account clears the error before retry

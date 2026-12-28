@@ -1659,36 +1659,52 @@ export class Runs {
     return pending
   }
 
+  private readonly observations = new Map<string, { project: string; readings: import('./meter.ts').LimitReading[] }>()
+
   private async checkLimits(items: { project: string; session: string }[]): Promise<void> {
+    if (!items.length && !this.limited.size) return
+    const files = items.length ? await rollouts().catch(() => null) : null
+    for (const { project, session } of items) {
+      const file = files?.get(session)
+      if (!file) continue
+      const readings = (await this.gauges.read(file))?.limits
+      if (readings) this.observations.set(session, { project, readings })
+    }
+    // Merge by event time, independent of transcript discovery order.
+    // Unknown identities are local to their originating conversation.
+    const recovered = new Map<string, number>()
+    for (const { readings } of this.observations.values()) {
+      for (const r of readings) {
+        if (!r.account || r.until !== null) continue
+        const key = r.window + ':' + r.account
+        recovered.set(key, Math.max(recovered.get(key) ?? 0, r.at))
+      }
+    }
     let changed = false
-    for (const [id, row] of this.limited) {
-      if (row.until !== null && row.until <= this.now()) {
-        this.limited.delete(id)
+    for (const [session, { project, readings }] of this.observations) {
+      let since = Infinity
+      let until = 0
+      for (const r of readings) {
+        if (!r.until || r.until <= this.now()) continue
+        if (r.account && (recovered.get(r.window + ':' + r.account) ?? 0) > r.at) continue
+        since = Math.min(since, r.at)
+        until = Math.max(until, r.until)
+      }
+      const old = this.limited.get(session)
+      if (!until) {
+        if (this.limited.delete(session)) changed = true
+      } else if (old?.since !== since || old.until !== until) {
+        const read = readPlaces(project)
+        const place = read.ok ? rowPlace(placeEntryFor(read.value, session)) : undefined
+        this.limited.set(session, {
+          id: 'usage:' + session, project, session, since, until, ...(place ? { place } : {}),
+          event: OUT_OF_USAGE, state: 'attention', label: 'Codex is out of usage',
+          detail: 'Waiting for the Codex usage limit to reset',
+        })
         changed = true
       }
     }
     if (changed) this.changed()
-    if (!items.length) return
-    const files = await rollouts().catch(() => null)
-    for (const { project, session } of items) {
-      const file = files?.get(session)
-      if (!file) continue
-      const limit = (await this.gauges.read(file))?.limit
-      if (limit === undefined) continue
-      const old = this.limited.get(session)
-      if (!limit || (limit.until !== null && limit.until <= this.now())) {
-        if (this.limited.delete(session)) this.changed()
-      } else if (old?.since !== limit.since || old.until !== limit.until) {
-        const read = readPlaces(project)
-        const place = read.ok ? rowPlace(placeEntryFor(read.value, session)) : undefined
-        this.limited.set(session, {
-          id: 'usage:' + session, project, session, ...limit, ...(place ? { place } : {}),
-          event: OUT_OF_USAGE, state: 'attention', label: 'Codex is out of usage',
-          detail: 'Waiting for the Codex usage limit to reset',
-        })
-        this.changed()
-      }
-    }
   }
 
   /** Say a run's context, and whether Compact and Clear can be pressed, to its viewers when it changed — and to `viewer` regardless. */
