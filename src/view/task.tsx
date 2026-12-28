@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react'
-import { LAND_WITHIN_MS } from 'kehikot-module-protocol'
 import { useHost } from 'kehikot-module-protocol/client/react'
-import type { Landed } from 'kehikot-agent-kit/page/land-on'
-import { onOpenedLand, sessionOf } from 'kehikot-agent-kit/page/session-view'
+import { useTaskHost } from 'kehikot-agent-kit/page/session-app'
+import { useEffect, useState } from 'react'
+import { sessionOf } from 'kehikot-agent-kit/page/session-view'
 
 import { ID } from '../../ids.ts'
 import { api as realApi, type Api } from '../api.ts'
-import { NOT_OPENED, asksLive, itemSession } from './conversations.ts'
-import { TerminalView, keyGate, type Target } from './terminal-view.tsx'
+import { TerminalView, type Target } from './terminal-view.tsx'
 
 /**
  * `agent.tasks`'s view (protocol 2.88.0, 2.121.0): `/app?session=<id>`, one conversation alone. The host frames it in
@@ -28,23 +26,9 @@ export function taskSession(search: string = typeof location === 'undefined' ? '
   return sessionOf(search, (id) => SESSION_ID.test(id))
 }
 
-type Lander = (question: string | null, live: boolean) => Landed | null
 
 export function TaskView({ session, api = realApi }: { session: string; api?: Api }) {
-  const lander = useRef<Lander | null>(null) as MutableRefObject<Lander | null>
-  const stopLanding = useRef<(() => void) | null>(null)
-  const host = useHost(ID, {
-    onOpened: (opened) => {
-      stopLanding.current?.()
-      stopLanding.current = null
-      if (!opened.go) return
-      /* The host sends this view only its own conversation's items: the question is at the foot for the session's
-         own item (a dialog drawn now); anything else is landed in the conversation, saying where the question is. */
-      const live = itemSession(opened.item) === session && asksLive(opened.item)
-      stopLanding.current = onOpenedLand(opened, () => lander.current?.(null, live) ?? null, { gate: keyGate, notOpened: NOT_OPENED, within: LAND_WITHIN_MS })
-    },
-  })
-  useEffect(() => () => stopLanding.current?.(), [])
+  const { host, lander } = useTaskHost(useHost, ID, session)
   const projectPath = host.projectPath ?? null
   const [target, setTarget] = useState<Target>({ what: 'watch', session })
   useEffect(() => {

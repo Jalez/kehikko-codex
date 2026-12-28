@@ -1,9 +1,10 @@
+import { moduleFeatures } from 'kehikot-agent-kit/behaviour/conformance'
 import { deliverySteps } from './delivery-steps.ts'
 import { describe, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { runFeatures, type StepDefinition } from 'kehikot-agent-kit/behaviour/gherkin'
+import { type StepDefinition } from 'kehikot-agent-kit/behaviour/gherkin'
 import { placesSteps } from 'kehikot-agent-kit/behaviour/places-steps'
 import { agentConformanceFeature, agentConformanceWorld } from 'kehikot-module-protocol/testing'
 
@@ -24,19 +25,11 @@ import { CodexWorld } from './world.ts'
  * The security features (`@world:security`: the launch key, placement, edit guards) are played in `SecurityWorld`, with
  * their own steps.
  */
-const features = readdirSync(import.meta.dir)
-  .filter((name) => name.endsWith('.feature'))
-  .sort()
-  .map((name) => ({ file: `behaviour/${name}`, text: readFileSync(join(import.meta.dir, name), 'utf8') }))
-
 /* Three worlds, one binding: every sentence of every feature has one definition, of whichever world plays it. */
 type World = CodexWorld | SecurityWorld | ProgramWorld
 const steps = [...placesSteps<CodexWorld>(), ...decisionSteps, ...deliverySteps, ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
-const catalogue = readFileSync(join(import.meta.dir, '../docs/use-cases.md'), 'utf8')
-const known = Array.from(catalogue.matchAll(/^## (UC-[A-Z0-9-]+) /gm), match => match[1]!)
-runFeatures<World>({ features, steps, useCases: { known, uncovered: [] }, world: async () => new CodexWorld(), worlds: { program: async () => new ProgramWorld(), security: async () => new SecurityWorld() }, runner: { describe, test } })
-
-describe('the agent-module conformance', () => {
-  conformanceHooks()
-  runFeatures({ features: [agentConformanceFeature()], steps: conformanceSteps, world: agentConformanceWorld, runner: { describe, test }, timeout: 180_000 })
-})
+moduleFeatures(
+  { describe, test }, readdirSync(import.meta.dir), name => readFileSync(join(import.meta.dir, name), 'utf8'), steps,
+  { main: CodexWorld, program: ProgramWorld, security: SecurityWorld },
+  { hooks: conformanceHooks, feature: agentConformanceFeature, steps: conformanceSteps, world: agentConformanceWorld },
+)

@@ -1,9 +1,10 @@
+import { installerOutput, installer } from 'kehikot-agent-kit/serve/installer-output'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { runnable, toolDirs, installPath, codexHome, BINARY, find, supports, READ_ONLY_ARGS, spaceRunFlags, environment } from './programDiscovery.ts'
-import { type Install, type HookEvent, type State, type HookGroup, type Running, type Active, type Program } from './programTypes.ts'
+import { type Install, type HookEvent, type HookGroup, type Running, type Active, type Program } from './programTypes.ts'
 import { folderOfRecord, SESSION_ID, settled, topOf, sessions } from './programSessions.ts'
 export { type Found, type Able, type Backgrounded, type Active, type ActiveStatus, type Running, type State, STATES, type Recorded, type Install, type HookGroup, type Program, type HookEvent } from './programTypes.ts'
 export { home, codexHome, nativeOf, npmPrefix, READ_ONLY_ARGS, SPACE_RUN_ARGS, spaceRunModes, spaceRunFlags } from './programDiscovery.ts'
@@ -58,28 +59,12 @@ export function installFor(env: NodeJS.ProcessEnv = process.env): Install {
 }
 
 /** The install command, or the stand-in a test names (`KEHIKOT_CODEX_INSTALL_LINE`, from the environment of whoever started this server). */
-function install(env: NodeJS.ProcessEnv = process.env): Install {
-  const said = env.KEHIKOT_CODEX_INSTALL_LINE
-  const chosen = installFor(env)
-  return said ? { ...chosen, line: said } : chosen
-}
-
-function installEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...env, PATH: installPath(env) }
-}
+const installation = installer(() => process.env, 'KEHIKOT_CODEX_INSTALL_LINE', installFor, installPath)
 
 /* eslint-disable-next-line no-control-regex */
 const ESCAPES = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g
 
-/** Terminal output as plain text. */
-export function plain(output: string): string {
-  return output.replace(ESCAPES, '').replace(/\r/g, '')
-}
-
-/** Whether npm failed for lack of permission to write where it was asked to. */
-export function deniedWrite(output: string): boolean {
-  return /\bEACCES\b|permission denied/i.test(plain(output))
-}
+export const { plain, deniedWrite } = installerOutput(ESCAPES)
 
 /** The folder npm said it could not write to (`/usr/local` out of `/usr/local/lib/node_modules/@openai`), when it said. */
 function deniedFolder(output: string): string | null {
@@ -127,14 +112,7 @@ export const HOOK_KEYS: Record<HookEvent, string> = {
  * over: the session is back at its prompt. Nothing is reported when a question is answered; a
  * person typing into a session that was waiting for them is that answer (live.ts).
  */
-const SIGNALS: Record<string, State> = {
-  UserPromptSubmit: 'working',
-  PostToolUse: 'working',
-  PermissionRequest: 'needs-you',
-  AskUser: 'needs-you',
-  Stop: 'finished',
-  Interrupt: 'finished',
-}
+import { SIGNALS } from 'kehikot-agent-kit/serve/program-hooks'
 
 /** The events `tell.sh` is run at, each under its event, and the word it says. */
 export const TELLS: readonly { event: HookEvent; matcher?: string; says: string }[] = [
@@ -328,8 +306,7 @@ export const PROGRAM: Program = {
   settled,
   topOf: (_projectPath, id) => topOf(id),
   sessions,
-  install,
-  installEnvironment,
+  ...installation,
   explain,
   environment,
   hookArgs,

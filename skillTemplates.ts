@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { hereSkill, launchKeyFile as keyFor, type ConvertedSkill, convertSkill } from 'kehikot-agent-kit/serve/skill-templates'
 import { join } from 'node:path'
-import { skillPath, skillTextIssue, type ModuleSkill } from 'kehikot-module-protocol'
-import { askedHosts, launchSecretFile, originFor, preferred } from 'kehikot-module-protocol/serve'
 import { PREFERRED_PORT } from './manifest.ts'
 
 /**
@@ -69,155 +68,28 @@ import { PREFERRED_PORT } from './manifest.ts'
 /** This module's own skill templates: `plugin/skills/<name>/SKILL.md`, with the origin filled in. */
 export const PLUGIN_DIR = join(import.meta.dirname, 'plugin')
 
-export const ORIGIN_SLOT = '{{origin}}'
-export const VERSION_SLOT = '{{version}}'
-/**
- * Where the host's launch key file goes (protocol 2.152.0, `launchSecretFile`): `$kehikot-here`'s curl
- * reads the key from it into its `Authorization` header (`--variable`/`--expand-header`), so a
- * conversation Kehikot did not start can still reach this module's doors, and the key is never in the
- * skill, in argv, or printed. The file is the host's, 0600; nothing here reads or copies it.
- */
-export const LAUNCH_KEY_SLOT = '{{launchKey}}'
+export const launchKeyFile = (env: Record<string, string | undefined> = process.env) => keyFor(env)
+export { ORIGIN_SLOT, VERSION_SLOT, LAUNCH_KEY_SLOT, FRONT } from 'kehikot-agent-kit/serve/skill-templates'
 
-/** The launch key file of the host this module answers to: the one that started it, else the first it would ask. */
-export function launchKeyFile(env: Record<string, string | undefined> = process.env): string {
-  const file = launchSecretFile(askedHosts(env)[0], env)
-  /* The path sits in single quotes in the skill: one that holds a quote is left out (curl then says it cannot read it). */
-  return file && !file.includes("'") ? file : ''
-}
+export const { serveFrom, servedOrigin, skillTemplate, fill, skillText, skillDeclarations, skillAt, isSkillPath } = hereSkill(PREFERRED_PORT, 'Type $kehikot-here in a Codex conversation to assign that conversation to the kehikko on screen in Kehikot.', {
+  read: name => readFileSync(join(PLUGIN_DIR, 'skills', name, 'SKILL.md'), 'utf8'),
+  sha256: text => createHash('sha256').update(text).digest('hex'),
+  onOrigin: origin => { served = origin },
+  launchKey: launchKeyFile,
+})
+export let served = servedOrigin()
 
-interface Offered {
-  name: string
-  summary: string
-}
+export type CodexSkill = ConvertedSkill
 
-const OFFERED: readonly Offered[] = [
-  {
-    name: 'kehikot-here',
-    summary: 'Type $kehikot-here in a Codex conversation to assign that conversation to the kehikko on screen in Kehikot.',
-  },
-]
-
-const LOOPBACK_ORIGIN = /^http:\/\/127\.0\.0\.1:\d{1,5}$/
-
-export let served = originFor(preferred(PREFERRED_PORT))
-
-/** Say the origin this process is really on (`http://127.0.0.1:<port>`). Refuses anything else. */
-export function serveFrom(origin: string): void {
-  if (!LOOPBACK_ORIGIN.test(origin)) throw new Error(`not a loopback origin: ${JSON.stringify(origin)}`)
-  served = origin
-}
-
-export const servedOrigin = (): string => served
-
-export function skillTemplate(name: string): string | null {
-  if (!OFFERED.some((one) => one.name === name)) return null
-  return readFileSync(join(PLUGIN_DIR, 'skills', name, 'SKILL.md'), 'utf8')
-}
-
-const sha12 = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12)
-
-export function fill(template: string, origin: string, launchKey: string = launchKeyFile()): { text: string; version: string } {
-  const placed = template.replaceAll(ORIGIN_SLOT, origin).replaceAll(LAUNCH_KEY_SLOT, launchKey)
-  const version = sha12(placed)
-  return { text: placed.replaceAll(VERSION_SLOT, version), version }
-}
-
-export function skillText(name: string, origin = served): string | null {
-  const template = skillTemplate(name)
-  return template === null ? null : fill(template, origin).text
-}
-
-/**
- * This module's skills, with their versions: the manifest's `declares.skills` (doors.ts). Written
- * for Codex, and the manifest says this module installs them itself (`installsSkills`, protocol
- * 2.23.0), so a host shows them and installs none of them for Claude Code. A session started here
- * is given them; one started elsewhere has them when the host keeps them for every conversation.
- */
-export function skillDeclarations(origin = served): ModuleSkill[] {
-  return OFFERED.map((one) => ({ name: one.name, summary: one.summary, version: fill(skillTemplate(one.name)!, origin).version }))
-}
-
-export function skillAt(path: string): { name: string; text: string } | null {
-  for (const one of OFFERED) {
-    if (skillPath(one.name) !== path) continue
-    const text = skillText(one.name)
-    if (text === null || skillTextIssue(text, one.name)) return null
-    return { name: one.name, text }
-  }
-  return null
-}
-
-export const isSkillPath = (path: string): boolean => OFFERED.some((one) => skillPath(one.name) === path)
-
-/* ------------------------------------------------------------------------ *
- * A Claude Code skill, said for Codex
- * ------------------------------------------------------------------------ */
-
-/** What a skill is, once it is Codex's: its text, and what its list entry says. */
-export interface CodexSkill {
-  name: string
-  description: string
-  /** False when the skill is only for the person to run (`disable-model-invocation: true`). */
-  implicit: boolean
-  text: string
-}
-
-export const FRONT = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/
-
-/** The front matter's simple `key: value` lines; a quoted value is unquoted. */
-function frontOf(text: string): { fields: Map<string, string>; body: string } {
-  const match = FRONT.exec(text)
-  const fields = new Map<string, string>()
-  if (!match) return { fields, body: text }
-  for (const raw of match[1]!.split(/\r?\n/)) {
-    const said = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(raw)
-    if (!said) continue
-    let value = said[2]!.trim()
-    if (value.startsWith('"') && value.endsWith('"') && value.length > 1) {
-      try {
-        value = JSON.parse(value) as string
-      } catch {
-        value = value.slice(1, -1)
-      }
-    } else if (value.startsWith("'") && value.endsWith("'") && value.length > 1) value = value.slice(1, -1).replaceAll("''", "'")
-    fields.set(said[1]!.toLowerCase(), value)
-  }
-  return { fields, body: text.slice(match[0].length) }
-}
-
-/** A YAML double-quoted scalar. */
-const yamlString = (text: string): string => JSON.stringify(text.replace(/[\r\n]+/g, ' '))
-
-const LOADED_COMMAND = /^!`([^`]+)`\s*$/gm
-
-/**
- * A skill written for Claude Code, as Codex is given it (see "Written for Claude Code, given to
- * Codex" above). Pure. A text that has none of Claude Code's own syntax is the same text with
- * Codex's front matter.
- */
 export function forCodex(text: string, name: string): CodexSkill {
-  const { fields, body } = frontOf(text)
-  const implicit = fields.get('disable-model-invocation')?.toLowerCase() !== 'true'
   const own = (said: string) => said.replace(new RegExp(`(^|[\\s\`(“"'])/${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_-])`, 'g'), `$1$$${name}`)
-  const description = own(fields.get('description') ?? '').slice(0, 1000)
-  let said = own(body).replaceAll('${CLAUDE_SESSION_ID}', '$CODEX_THREAD_ID')
-  let commands = 0
-  said = said.replace(LOADED_COMMAND, (_line, command: string) => {
-    commands += 1
-    return [
-      `Run this command first, with your shell tool, before going on (Claude Code runs it when the skill loads; Codex does not). It talks to Kehikot on this computer, at 127.0.0.1, which the sandbox blocks, so ask to run it outside the sandbox (\`sandbox_permissions: "require_escalated"\`, justification: "Ask Kehikot on this computer"). What it prints is what stands here:`,
-      '',
-      '```sh',
-      command,
-      '```',
-    ].join('\n')
+  return convertSkill(text, name, {
+    provider: 'Codex',
+    source: 'Claude Code',
+    sessionSlot: '${CLAUDE_SESSION_ID}',
+    session: '$CODEX_THREAD_ID',
+    invocation: '$' + name,
+    rewrite: own,
+    command: `Run this command first, with your shell tool, before going on (Claude Code runs it when the skill loads; Codex does not). It talks to Kehikot on this computer, at 127.0.0.1, which the sandbox blocks, so ask to run it outside the sandbox (\`sandbox_permissions: "require_escalated"\`, justification: "Ask Kehikot on this computer"). What it prints is what stands here:`,
   })
-  const notes: string[] = []
-  if (said.includes('$ARGUMENTS')) notes.push(`\`$ARGUMENTS\` below is whatever the person wrote after \`$${name}\` (nothing, when they wrote nothing). Put their words in its place, quoted for the shell, in any command you run from this skill.`)
-  if (commands) notes.push('A fenced command that says to run it first stands where Claude Code would have put its output: run it, then read on.')
-  if (!implicit) notes.push(`Only the person runs this skill, by typing \`$${name}\`. Never use it on your own.`)
-  const front = ['---', `name: ${name}`, `description: ${yamlString(description)}`, '---', ''].join('\n')
-  const note = notes.length ? `> For Codex: ${notes.join(' ')}\n\n` : ''
-  return { name, description, implicit, text: `${front}${note}${said.replace(/^\s*\n/, '')}` }
 }
