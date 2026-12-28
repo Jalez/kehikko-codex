@@ -1,3 +1,5 @@
+import { OUT_OF_USAGE } from './events.ts'
+import { rollouts } from './programSessions.ts'
 import { decisionItem, type DecisionRecord } from 'kehikot-agent-kit/run/decisions'
 import type { AgentMessage } from 'kehikot-module-protocol'
 import { chatDecision, inboxDecisions, decisionRows, decisionPriority } from './decisions.ts'
@@ -1365,6 +1367,7 @@ export class Runs {
   async inboxOf(projectPath: string): Promise<ActivityRow[]> {
     this.recount(projectPath)
     await this.titling.get(projectPath)
+    await this.restoring.get(projectPath)
     return this.activity(projectPath)
   }
 
@@ -1438,6 +1441,7 @@ export class Runs {
       entryOf: (places, id) => placeEntryFor(places, id),
       idsOf: (places) => recordedIds(places),
       rows: (places, projectPath, now) => {
+        void this.restoreLimits(projectPath, places)
         this.learnTitles(places, projectPath)
         return recordRows(places, projectPath, now, this.programTitles)
       },
@@ -1640,6 +1644,53 @@ export class Runs {
     return { state: 'idle', why: '' }
   }
 
+  // Held independently of viewers and PTYs. Opening the conversation is
+  // not recovery. On restart rebuild from the attached transcripts once.
+  private readonly limited = new Map<string, ActivityRow & { until: number | null }>()
+  private readonly restoring = new Map<string, Promise<void>>()
+
+  private restoreLimits(project: string, places: Places): Promise<void> {
+    let pending = this.restoring.get(project)
+    if (!pending) {
+      const sessions = recordedIds(places).filter(id => !unavailable(places, id) && placeEntryFor(places, id))
+      pending = this.checkLimits(sessions.map(session => ({ project, session })))
+      this.restoring.set(project, pending)
+    }
+    return pending
+  }
+
+  private async checkLimits(items: { project: string; session: string }[]): Promise<void> {
+    let changed = false
+    for (const [id, row] of this.limited) {
+      if (row.until !== null && row.until <= this.now()) {
+        this.limited.delete(id)
+        changed = true
+      }
+    }
+    if (changed) this.changed()
+    if (!items.length) return
+    const files = await rollouts().catch(() => null)
+    for (const { project, session } of items) {
+      const file = files?.get(session)
+      if (!file) continue
+      const limit = (await this.gauges.read(file))?.limit
+      if (limit === undefined) continue
+      const old = this.limited.get(session)
+      if (!limit || (limit.until !== null && limit.until <= this.now())) {
+        if (this.limited.delete(session)) this.changed()
+      } else if (old?.since !== limit.since || old.until !== limit.until) {
+        const read = readPlaces(project)
+        const place = read.ok ? rowPlace(placeEntryFor(read.value, session)) : undefined
+        this.limited.set(session, {
+          id: 'usage:' + session, project, session, ...limit, ...(place ? { place } : {}),
+          event: OUT_OF_USAGE, state: 'attention', label: 'Codex is out of usage',
+          detail: 'Waiting for the Codex usage limit to reset',
+        })
+        this.changed()
+      }
+    }
+  }
+
   /** Say a run's context, and whether Compact and Clear can be pressed, to its viewers when it changed — and to `viewer` regardless. */
   private async meter(run: Run, viewer?: Viewer): Promise<void> {
     if (run.what !== 'session' || run.ended) return
@@ -1661,7 +1712,12 @@ export class Runs {
 
   /** Look at the context of every session somebody has a view of again. Called on a clock (`METER_EVERY`). */
   meters(): Promise<void[]> {
-    return Promise.all([...this.runs.values()].filter((run) => run.what === 'session' && !run.ended && run.viewers.size > 0).map((run) => this.meter(run)))
+    const sessions = [...this.runs.values()].filter(run => run.what === 'session' && !run.ended && !run.switchedTo)
+    const items = sessions.flatMap(run => run.settled ? [{ project: run.projectPath, session: run.settled }] : [])
+    for (const row of this.limited.values()) {
+      if (row.session && !items.some(item => item.session === row.session)) items.push({ project: row.project, session: row.session })
+    }
+    return Promise.all([this.checkLimits(items), ...sessions.filter(run => run.viewers.size).map(run => this.meter(run))])
   }
 
   /**
@@ -2785,6 +2841,7 @@ export class Runs {
       }
     })
     run.pty.onExit(({ exitCode }) => {
+      if (run.what === 'session' && run.settled && !run.switchedTo) void this.checkLimits([{ project: run.projectPath, session: run.settled }])
       run.ended = true
       if (run.token) this.facts?.ended(run.token)
       removeKit(run.plugin, this.options.agentsDir)
@@ -3272,8 +3329,10 @@ export class Runs {
   activity(project: string | null = null): ActivityRow[] {
     /* The sessions, and nothing about conversations that belong to no kehikko: that is said on the
        page of the kehikko that has none, not in the Inbox. A host closes an item absent from the list. */
-    return activityRows(this.runs.values(), project, this.unviewed.values(), [...this.extras.values()].flat().concat([...this.toldAdopted.values()]))
-      .filter((row) => !this.outlived(row))
+    const limits = [...this.limited.values()].filter(row => (!project || row.project === project) && (row.until === null || row.until > this.now()))
+    const rows = activityRows(this.runs.values(), project, this.unviewed.values(), [...this.extras.values()].flat().concat([...this.toldAdopted.values()]))
+      .filter(row => !limits.some(limit => limit.session === row.id) && !this.outlived(row))
+    return [...limits.map(({ until, ...row }) => row), ...rows]
       .map(row => {
         // Cached notices can predate an attachment change. Keep the question
         // visible without advertising the old conversation as a live parent.

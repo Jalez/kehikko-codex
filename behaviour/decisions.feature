@@ -22,3 +22,9 @@ Feature: Keep each decision until the person addresses it
     Given Codex has asked the same question twice
     When I answer a third question by choosing a saved Inbox option after restart
     Then both questions still need me
+
+  @UC-CODEX-13
+  Scenario: Only the conversation out of usage waits for reset
+    Given two conversations report different Codex usage windows
+    Then only the exhausted conversation stays in the Inbox across restart
+    And the limit clears on reset or a fresh available window

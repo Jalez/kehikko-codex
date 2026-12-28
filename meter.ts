@@ -75,6 +75,7 @@ export interface Compaction {
 
 /** What the rows read so far say. Kept as it is between reads of a growing transcript. */
 export interface Gauge {
+  limit?: { since: number; until: number | null } | null
   model: string | null
   usage: Usage | null
   /** The last request's tokens in the window. */
@@ -93,7 +94,7 @@ export interface Gauge {
 
 export const emptyGauge = (): Gauge => ({ model: null, usage: null, tokens: null, window: null, usageAt: null, compactions: 0, last: null, compactedSince: false, personTurn: false, cost: null, costSince: false })
 
-const ROWS = /"type":"token_count"|"type":"turn_context"|"type":"compacted"|"type":"task_started"/
+const ROWS = /"type"\s*:\s*"(token_count|turn_context|compacted|task_started|error)"/
 
 const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0)
 const timeOf = (value: unknown): number | null => {
@@ -116,6 +117,25 @@ export function usageOf(info: Record<string, unknown>): { usage: Usage; tokens: 
 /** The gauge after one more row. Rows of other kinds leave it as it was. */
 export function readRow(gauge: Gauge, row: Record<string, unknown>): Gauge {
   const payload = (row.payload && typeof row.payload === 'object' ? row.payload : {}) as Record<string, unknown>
+  // Errors are transient in some CLI versions. The durable signal is the
+  // account window on token_count, even when token usage itself is null.
+  const at = timeOf(row.timestamp)
+  if (row.type === 'event_msg' && at !== null) {
+    const limits = payload.rate_limits as Record<string, unknown> | undefined
+    const explicit = payload.type === 'error' && (payload.codex_error_info === 'usage_limit_exceeded' || payload.code === 'usage_limit_exceeded')
+    if (explicit || (payload.type === 'token_count' && limits && (!limits.limit_id || limits.limit_id === 'codex'))) {
+      const windows = [limits?.primary, limits?.secondary].filter((w): w is Record<string, number> =>
+        !!w && typeof w === 'object' && 'used_percent' in w && typeof w.used_percent === 'number' && w.used_percent >= 0)
+      const full = windows.filter(w => w.used_percent! >= 100)
+      if (explicit || full.length) {
+        const resets = full.map(w => count(w.resets_at) * 1000)
+        const prior = gauge.limit
+        const until = resets.length ? (resets.includes(0) ? null : Math.max(...resets))
+          : count(payload.resets_at) * 1000 || (prior?.until && prior.until > at ? prior.until : null)
+        gauge = { ...gauge, limit: { since: prior && (!prior.until || prior.until > at) ? prior.since : at, until } }
+      } else if (windows.length) gauge = { ...gauge, limit: null }
+    }
+  }
   if (row.type === 'event_msg' && payload.type === 'token_count' && payload.info && typeof payload.info === 'object') {
     const used = usageOf(payload.info as Record<string, unknown>)
     if (!used) return gauge
