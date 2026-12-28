@@ -31,7 +31,21 @@ interface Reading {
 export class Gauges {
   private readonly files = new Map<string, Reading>()
 
+  // Viewer, exit and background checks share the incremental cursor.
+  private readonly pending = new Map<string, Promise<Gauge | null>>()
+
   async read(file: string | null): Promise<Gauge | null> {
+    if (!file) return null
+    const next = (this.pending.get(file) ?? Promise.resolve()).then(() => this.readFile(file))
+    this.pending.set(file, next)
+    try {
+      return await next
+    } finally {
+      if (this.pending.get(file) === next) this.pending.delete(file)
+    }
+  }
+
+  private async readFile(file: string | null): Promise<Gauge | null> {
     if (!file) return null
     let info: { ino: number; size: number; mtimeMs: number }
     try {

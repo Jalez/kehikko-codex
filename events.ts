@@ -12,5 +12,6 @@ import { RESEARCH_COMPLETE_EVENT, TURN_EVENTS } from 'kehikot-module-protocol'
  * An older host strips `sound` and plays its own default.
  */
 export const RESEARCH_EVENT = RESEARCH_COMPLETE_EVENT
-export const EVENTS = TURN_EVENTS.map((one) => ({ ...one }))
+export const OUT_OF_USAGE = 'out-of-usage'
+export const EVENTS = [...TURN_EVENTS, { id: OUT_OF_USAGE, says: 'Out of usage', state: 'attention' as const }]
 export const EVENT_IDS: readonly string[] = EVENTS.map((one) => one.id)
