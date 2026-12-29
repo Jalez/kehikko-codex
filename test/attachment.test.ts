@@ -70,10 +70,14 @@ test('missing rollout never falls back to fresh after blank reconnect', async ()
     expect(change(world.project, places => {
       places.sessions[id]!.stated = { state: 'needs-you', since: 1 }
     }).ok).toBe(true)
-    const result = await answer('POST', '/api/detach', new URLSearchParams(), {
+    const disconnect = () => answer('POST', '/api/detach', new URLSearchParams(), {
       projectPath: world.project, key, session: id,
     }, TICKET)
-    expect(result?.body).toMatchObject({ ok: true })
+    expect((await disconnect())?.body).toMatchObject({ ok: false })
+    expect(change(world.project, places => {
+      places.sessions[id]!.stated = { state: 'finished', since: 2 }
+    }).ok).toBe(true)
+    expect((await disconnect())?.body).toMatchObject({ ok: true })
     const disk = JSON.parse(readFileSync(join(world.project, '.kehikot', 'codex', 'places.json'), 'utf8'))
     expect(isDetached(disk, id)).toBe(true)
     expect(disk.places[key]?.sessions ?? []).not.toContain(id)
@@ -181,6 +185,8 @@ test('historical listings cannot disconnect a different space or wake an unresol
     expect(isDetached(after.value, a)).toBe(false)
     expect(assign(path, auth, a, { own: true, replace: [] }).ok).toBe(true)
     expect((await disconnect(old))?.body).toMatchObject({ ok: false })
+    expect((await disconnect(home))?.body).toMatchObject({ ok: false })
+    expect(assign(path, auth, a, { own: true, replace: [a], leaving: old }).ok).toBe(true)
     expect((await disconnect(home))?.body).toMatchObject({ ok: true })
     const restarted = adapter(world)
     restarted.runs.know(path)
