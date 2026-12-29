@@ -29,7 +29,10 @@ framing it: a session belongs to a project, and only a host says which.
   list requires a fresh choice. Opening a chat for inspection, switching terminals or using Codex’s
   `/resume` does not transfer a different chat’s messages. Codex discards pending context replies
   when the terminal switches chats and refuses guarded tools while another chat is on screen.
-  Open that chat in its own terminal to use those tools. Chats listed in several spaces without
+  If a thread starts before its record appears, the next guarded call can retry attribution
+  using its recorded lineage, launch folder and the original project’s saved session token.
+  Delegated tasks should report unresolved attribution to the starting parent with the command
+  and session ID. Chats listed in several spaces without
   a recorded home need an explicit assignment before they can receive a space’s messages.
 - **Starting or connecting another chat.** Use **View** → **Disconnect this conversation** first.
   You can reconnect a saved conversation with `$kehikot-here`. A task started for the space occupies
