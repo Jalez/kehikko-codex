@@ -20,7 +20,7 @@ const { describe } = records
 export const {
   sessionsAt, recordedIds, attach, rekey, homeOf, placeAt,
   isPlaceless, byToken, unassigned, ignore, born, assign,
-  sighted, tokenFor, detach, disconnect, note, markSession,
+  sighted, tokenFor, detach, rename, disconnect, note, markSession,
   markSessions, readsOnly, startedForSpace, recordedFolder,
 } = records
 
@@ -58,6 +58,7 @@ export function follow(projectPath: string | null | undefined, from: string, to:
     if (was?.prepare) now.prepare = true
     /* And one started for a space is still that space's run. */
     if (was?.task) now.task = true
+    if (was?.customName && !now.customName) now.customName = was.customName
     if (was?.title && !now.title) now.title = was.title
     /* It goes on in the folder it ran in. */
     if (was?.folder && !now.folder) now.folder = was.folder

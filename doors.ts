@@ -6,7 +6,7 @@ import { TICKET, placeOf, theRuns } from './live.ts'
 import { DELIVER_PATH, ID, VERSION } from './manifest.ts'
 import { isKehikkoKey, readPlaceKey } from './place.ts'
 import { PROGRAM } from './program.ts'
-import { PLACE_TOKEN, WHERE, assign, detach, homeOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, writeSettings, type NamedPlace } from './record.ts'
+import { PLACE_TOKEN, WHERE, assign, detach, rename, homeOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, writeSettings, type NamedPlace } from './record.ts'
 import { here } from './here.ts'
 import { skillAt } from './skills.ts'
 import { hostCheck, ok, bad } from './doorProtocol.ts'
@@ -27,7 +27,7 @@ const { settings, save } = projectSettings({
 export const { answer, stream } = dispatch({
   ID, VERSION, WHERE, TICKET, PLACE_TOKEN, DELIVER_PATH, settings, skillAt, mcp,
   theRuns, saidVars, listing, isKehikkoKey, rekey, readSettings, projectRoot,
-  isId: id => PROGRAM.isId(id), readPlaceKey, assign, detach,
+  isId: id => PROGRAM.isId(id), readPlaceKey, assign, detach, rename,
   deleteConversation: deleteOther(deletePort),
   validateReplacement: true, refreshOnDetach: true,
 
