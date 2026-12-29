@@ -402,12 +402,31 @@ test('a terminal switch blocks cached queue rewrites and invalidates outstanding
     const guard = (id: string) => runs.guard(id, token, { tool_name: 'Bash', tool_input: { command: 'bun test' } }, false)
     const denied = { hookSpecificOutput: { permissionDecision: 'deny' } }
     expect(JSON.stringify(await guard(a))).toContain(`KEHIKOT_PLACE=${token}`)
+    expect(await guard(b)).toMatchObject(denied)
+    const thread = await legacyThread(world, a)
+    const file = (await recordFile(world.project, thread))!
+    renameSync(file, file + '.pending')
+    await runs.context('SessionStart', thread, token)
+    const blocked = await guard(a)
+    expect(blocked).toMatchObject(denied)
+    expect(JSON.stringify(blocked)).toContain('starting parent via send_message')
+    renameSync(file + '.pending', file)
+    expect(await guard(b)).toMatchObject(denied)
+    expect(JSON.stringify(await guard(a))).toContain(`KEHIKOT_PLACE=${token}`)
+    expect(runs.placeOf(token, world.project)?.conversation).toBe(a)
+    // Rollout metadata is immutable. Use a separate thread for the foreign folder.
+    const foreign = await legacyThread(world, a)
+    const other = (await recordFile(world.project, foreign))!
+    const rollout = readFileSync(other, 'utf8')
+    writeFileSync(other, rollout.replace(JSON.stringify(world.project), JSON.stringify(join(world.project, '.kehikot'))))
+    expect(await guard(foreign)).toMatchObject(denied)
     delay = true
     const context = runs.context('SessionStart', a, token)
     await waiting.promise
     const pending = guard(a)
     await runs.context('SessionStart', b, token)
     expect(await guard(b)).toMatchObject(denied)
+    expect(await guard(a)).toMatchObject(denied)
     expect(await pending).toMatchObject(denied)
     delay = false
     await runs.context('SessionStart', a, token)
