@@ -1062,9 +1062,17 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
     const refused: GuardAnswer = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Cannot verify this tool call belongs to the original Codex conversation. For a delegated task, report the blocked command and session ID to the starting parent via send_message for retry in the original session. Do not request a person decision or open another terminal.' } }
     // A thread's SessionStart can precede its rollout. Only retry attribution for the
     // exact suspended thread, never by counting terminals or trusting the hook cwd.
-    const run = token && this.sessions().find(one => !one.ended && one.token === token)
-    if (run && run.settled && (run.switchedTo || session !== run.settled)) {
-      const owner = run.settled
+    const run = token ? this.sessions().find(one => !one.ended && one.token === token) : undefined
+    const owner = run?.settled
+    const suspended = run?.switchedTo
+    const retry = !!suspended || session !== owner
+    const ownsLaunch = () => {
+      if (!run || !owner) return true
+      const read = readPlaces(run.projectPath)
+      return run.token === token && run.settled === owner && read.ok && read.value.sessions[owner]?.token === token
+        && (!retry || !unavailable(read.value, owner, run.key ?? undefined))
+    }
+    if (run && owner && retry) {
       const thread = run.switchedTo ?? session
       const generation = run.hookGeneration
       if (session !== owner && session !== thread) return refused
@@ -1073,9 +1081,7 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
         if (!top || 'orphan' in top || top.id !== owner || thread === owner) return refused
         const folder = await folderOfRecord(thread)
         if (!folder || await realpath(folder) !== await realpath(run.folder || run.projectPath)) return refused
-        const read = readPlaces(run.projectPath)
-        if (!read.ok || read.value.sessions[owner]?.token !== token || unavailable(read.value, owner, run.key ?? undefined)) return refused
-        if (run.ended || run.settled !== owner || run.hookGeneration !== generation || (run.switchedTo && run.switchedTo !== thread)) return refused
+        if (run.ended || run.hookGeneration !== generation || run.switchedTo !== suspended || !ownsLaunch()) return refused
         if (run.switchedTo) {
           delete run.switchedTo
           this.changed()
@@ -1084,9 +1090,9 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
     }
     // A cached rewrite can embed the launch token without consulting startedOf.
     const current = this.hookCurrent(token)
-    if (!current()) return refused
+    if (!current() || !ownsLaunch()) return refused
     const said = await this.guards.guard(session, token, input, direct, posting)
-    if (!current()) return refused
+    if (!current() || !ownsLaunch()) return refused
     /* Asked before a guarded tool runs. A refused one is over already; `unknown` is asked again. */
     if (said !== 'unknown') this.called(token, said && 'hookSpecificOutput' in said && said.hookSpecificOutput.permissionDecision === 'deny' ? 'post' : 'pre')
     return said
