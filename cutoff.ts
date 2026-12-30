@@ -42,9 +42,15 @@ const said = (row: Row): string => {
   return Array.isArray(content) ? content.map((part: unknown) => (typeof part === 'object' && part !== null ? String((part as { text?: unknown }).text ?? '') : '')).join('') : ''
 }
 
+// Older rollouts still contain the reminder from before protocol 2.219.
+const previousReminder =
+  '[Kehikot] Your turn ended without saying how. If the work is done, call tell_finished with done; if you need the person, '
+  + "call tell_finished with needs-decision and the question; if you're waiting on something, set up a wake. Then stop."
+
 /** A prompt Kehikot typed into the conversation, and not for the person: a module's report, another session's note, its own reminder. It wakes the conversation, and is not the person saying something. */
 export function typedNotice(said: string): boolean {
-  return said.trim() === TURN_REMINDER || (said.startsWith('\u27e6') && !said.includes(PERSON_FRAME))
+  const text = said.trim()
+  return text === TURN_REMINDER || text === previousReminder || (said.startsWith('\u27e6') && !said.includes(PERSON_FRAME))
 }
 
 /**
