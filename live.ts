@@ -1079,8 +1079,7 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
       try {
         const top = await this.program.topOf(run.projectPath, thread)
         if (!top || 'orphan' in top || top.id !== owner || thread === owner) return refused
-        const folder = await folderOfRecord(thread)
-        if (!folder || await realpath(folder) !== await realpath(run.folder || run.projectPath)) return refused
+        if (!await this.sameLaunchFolder(run, thread)) return refused
         if (run.ended || run.hookGeneration !== generation || run.switchedTo !== suspended || !ownsLaunch()) return refused
         if (run.switchedTo) {
           delete run.switchedTo
@@ -1141,6 +1140,13 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
     return top
   }
 
+  private async sameLaunchFolder(run: Run, thread: string): Promise<boolean> {
+    try {
+      const folder = await folderOfRecord(thread)
+      return !!folder && await realpath(folder) === await realpath(run.folder || run.projectPath)
+    } catch { return false }
+  }
+
   // Codex keeps a conversation's id (headOf is identity). A real-to-real
   // switch changes the screen only. The original chat keeps its own address.
   protected async moveTo(run: Run, said: string, _running?: Running): Promise<void> {
@@ -1154,8 +1160,9 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
       run.hookGeneration = generation
       run.switchedTo = said
       const resolved = said === before ? before : await this.program.settled(run.projectPath, said, 0)
+      const matches = resolved === before && (said === before || await this.sameLaunchFolder(run, said))
       if (run.ended || run.hookGeneration !== generation || run.switchedTo !== said) return
-      if (resolved === before) delete run.switchedTo
+      if (matches) delete run.switchedTo
       else {
         run.told = null
         run.turnEnd = null

@@ -432,6 +432,13 @@ test('a terminal switch blocks cached queue rewrites and invalidates outstanding
     const rollout = readFileSync(other, 'utf8')
     writeFileSync(other, rollout.replace(JSON.stringify(world.project), JSON.stringify(join(world.project, '.kehikot'))))
     expect(await guard(foreign)).toMatchObject(denied)
+    // An already visible rollout must pass the same checks as a late one.
+    await runs.context('SessionStart', foreign, token)
+    expect(runs.startedOf(token)).toBeNull()
+    expect(await guard(a)).toMatchObject(denied)
+    await runs.context('SessionStart', thread, token)
+    expect(runs.placeOf(token, world.project)?.conversation).toBe(a)
+    expect(JSON.stringify(await guard(thread))).toContain(`KEHIKOT_PLACE=${token}`)
     delay = true
     const context = runs.context('SessionStart', a, token)
     await waiting.promise
