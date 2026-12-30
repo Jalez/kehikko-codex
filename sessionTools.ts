@@ -7,6 +7,7 @@ import { view } from './sessionListing.ts'
 
 export type { Rpc } from 'kehikot-agent-kit/serve/session-tools'
 export const mcp = sessionTools(view, theRuns, manifest, protocol, WHERE, {
+  messaging: { host: process.env.KEHIKOT_HOST, door: process.env.KEHIKOT_MESSAGE_DOOR },
   adopt: manifest.ADOPT,
   command: '$kehikot-here',
   opens: 'opens its own at once, else the most recently active one a person put there (never a run Kehikot started for the space) —',
