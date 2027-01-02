@@ -9,7 +9,7 @@ export type { Rpc } from 'kehikot-agent-kit/serve/session-tools'
 export const mcp = sessionTools(view, theRuns, manifest, protocol, WHERE, {
   messaging: { host: process.env.KEHIKOT_HOST, door: process.env.KEHIKOT_MESSAGE_DOOR },
   adopt: manifest.ADOPT,
-  command: '$kehikot-here',
+  command: '$space-here',
   opens: 'opens its own at once, else the most recently active one a person put there (never a run Kehikot started for the space) —',
   guard: null,
   details: '`runningElsewhere` is on a session a Codex process this module did not start holds open (a '

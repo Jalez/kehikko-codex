@@ -1,3 +1,4 @@
+import { spaceHereCommand } from 'kehikot-agent-kit/page/space-here'
 import { hereWords, moduleHere, type HereNeeds as Needs, recordedFolder } from 'kehikot-agent-kit/serve/here'
 
 import { freshToken } from './doorConfig.ts'
@@ -50,7 +51,7 @@ export type HereNeeds = Needs<Program, Showing, NodeJS.ProcessEnv>
 
 export function here(id: string, say: string, needs: HereNeeds): Promise<string> {
   return moduleHere<record.NamedPlace, record.Places['places'][string], record.Places>(id, say, needs, {
-    words: hereWords('$kehikot-here', 'Codex', 'a'),
+    words: hereWords(spaceHereCommand('$'), 'Codex', 'a'),
     where: (one) => recordedFolder(one, needs, folderOfRecord),
     module: ID, record, freshToken, projectIdAt, rememberPlaced, placeOf, placeKey, placeSpace,
   })

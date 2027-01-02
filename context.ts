@@ -30,7 +30,7 @@ export async function autoFile(projectPath: string, place: NamedPlace, said: str
     projectPath, place, said, token, read: readPlaces(projectPath), needs, byToken, placeKey, born, homeOf, isPlaceless,
     settled: () => needs.program.settled(projectPath, said, 0),
     current: () => needs.current?.() !== false,
-    placeless: () => needs.startedOf(token)?.placeless === true, prefix: 'codex', command: '$kehikot-here',
+    placeless: () => needs.startedOf(token)?.placeless === true, prefix: 'codex', command: '$space-here',
   })
 }
 
