@@ -1,41 +1,24 @@
+import { checkSpaceHereInstallation, checkSpaceHereSkills } from 'kehikot-agent-kit/behaviour/test/space-here'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'bun:test'
 import { LEGACY_SPACE_HERE, SPACE_HERE } from 'kehikot-agent-kit/page/space-here'
-import { skillPath, skillTextIssue } from 'kehikot-module-protocol'
+import { skillPath } from 'kehikot-module-protocol'
 
 import { agentsSkillsDir, codexSkillsDir, keep } from '../agentSkills.ts'
 import { MANIFEST } from '../doorProtocol.ts'
 import { filesFor, removeKit, sessionKit, skillsText } from '../skills.ts'
 import { skillAt } from '../skillTemplates.ts'
 
-test('both connection commands advertise and serve this provider’s guarded transport', () => {
-  expect(MANIFEST.declares?.skills?.map((skill) => skill.name)).toEqual([SPACE_HERE, LEGACY_SPACE_HERE])
-  for (const name of [SPACE_HERE, LEGACY_SPACE_HERE]) {
-    const served = skillAt(skillPath(name))
-    expect(served?.name).toBe(name)
-    expect(skillTextIssue(served!.text, name)).toBeNull()
-    expect(served!.text).toContain('Only a person runs it, by typing $' + name)
-    expect(served!.text).toContain('disconnect this conversation while keeping its history')
-    if (name === SPACE_HERE) expect(served!.text).not.toContain('$kehikot-here')
-    expect(served!.text).toContain('CODEX_THREAD_ID')
-  }
-})
+test('both connection commands advertise and serve this provider’s guarded transport', () =>
+  checkSpaceHereSkills(expect, MANIFEST.declares?.skills?.map(skill => skill.name), skillAt, '$', 'CODEX_THREAD_ID'))
 
-test('both commands are person-invoked in sessions', async () => {
-  const base = mkdtempSync(join(tmpdir(), 'connection-skills-'))
-  const kit = await sessionKit([], { base, agentsDir: join(base, 'agents'), personal: [] })
-  try {
-    expect(kit.skills.map((skill) => [skill.name, skill.implicit])).toEqual([
-      [SPACE_HERE, false],
-      [LEGACY_SPACE_HERE, false],
-    ])
-  } finally {
-    removeKit(kit.dir, join(base, 'agents'))
-    rmSync(base, { recursive: true, force: true })
-  }
-})
+test('both commands are person-invoked in sessions', () => checkSpaceHereInstallation(
+  expect, tmpdir(),
+  base => sessionKit([], { base, agentsDir: join(base, 'agents'), personal: [] }),
+  (kit, base) => removeKit(kit.dir, join(base, 'agents')),
+))
 
 test('the Codex-specific root gets the new command and an edited shared alias stays intact', async () => {
   const base = mkdtempSync(join(tmpdir(), 'connection-roots-'))

@@ -875,7 +875,9 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
     const root = projectRoot(asked.projectPath)
     if (!root.ok) return { code: CLOSED.refused, why: root.error }
     const projectPath = root.value
-    this.know(projectPath)
+    const refused = this.exactLaunchRefusal(projectPath, asked)
+    if (refused) return refused
+    if (!asked.exact) this.know(projectPath)
 
     // A reconnect can lose the socket before Codex reports its durable id.
     // Read the attachment here too, even if the page saw an empty listing.
@@ -890,7 +892,7 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
     /* A sub-agent's thread recorded as the place's conversation (as a module before 0.37.22 could):
        never resumed by itself — Codex refuses — but through the conversation that spawned it, which
        the record is rewritten to. One whose parent is not here is said in plain words. */
-    if (asked.session && !this.find(asked.session)) {
+    if (!asked.exact && asked.session && !this.find(asked.session)) {
       // Two windows may see the same obsolete thread before either has
       // resolved its parent. Share the edit as well as the terminal launch.
       const key = placeKey(asked.place)
@@ -917,8 +919,13 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
       if (running.switchedTo || (running.settled && running.settled !== this.sessionOf(asked.session!))) {
         return { code: CLOSED.refused, why: 'That terminal switched chats. Close it before reopening the original chat.' }
       }
-      if (!this.claim(running, projectPath, asked.projectId ?? null)) return { code: CLOSED.refused, why: 'That session is running in another project.' }
-      this.remember(running, asked.place)
+      if (asked.exact) {
+        const refused = this.exactAttachRefusal(running, projectPath, asked)
+        if (refused) return refused
+      } else {
+        if (!this.claim(running, projectPath, asked.projectId ?? null)) return { code: CLOSED.refused, why: 'That session is running in another project.' }
+        this.remember(running, asked.place)
+      }
       this.attach(running, viewer, asked.cols, asked.rows, 'attached', !asked.unwatched)
       return running
     }
@@ -927,11 +934,24 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
     const run = await this.start(projectPath, id, asked)
     if ('code' in run) {
       /* Said before the socket closes: a close reason is 123 bytes, and this is what the page asks its person with. */
+      if (asked.exact && run.elsewhere) return { code: CLOSED.refused, why: run.why }
       if (run.elsewhere) viewer.say({ elsewhere: run.elsewhere, session: id })
       return run
     }
+    if (asked.exact) {
+      const refused = this.exactLaunchRefusal(projectPath, asked) ?? this.exactAttachRefusal(run, projectPath, asked)
+      if (refused) return refused
+    }
     this.attach(run, viewer, asked.cols, asked.rows, run.viewers.size ? 'attached' : run.joined && !run.owned ? 'background' : run.copyOf ? 'copy' : run.settled ? 'resumed' : 'new', !asked.unwatched)
     return run
+  }
+
+  private exactAttachRefusal(run: Run, projectPath: string, asked: Extract<Opening, { what: 'session' }>): Refusal | null {
+    if (run.ended || run.switchedTo || run.copyOf || run.settled !== asked.session || run.projectPath !== projectPath ||
+        (run.key && run.key !== placeKey(asked.place)) || (asked.projectId && run.projectId && asked.projectId !== run.projectId)) {
+      return { code: CLOSED.refused, why: 'The exact conversation is unavailable.' }
+    }
+    return null
   }
 
   /**
@@ -988,14 +1008,6 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
       if (run.what === 'session' && (run.settled === id || run.id === id) && run.folder) return run.folder
     }
     return recordedFolder(projectPath, id)
-  }
-
-  /** A view of a conversation this module runs, by its id: attached to, never started (`agent.tasks`' view). */
-  watchOne(asked: Extract<Opening, { what: 'watch' }>, viewer: Viewer): Run | Refusal {
-    const run = this.find(asked.session)
-    if (!run || run.ended || run.switchedTo || (run.settled && run.settled !== this.sessionOf(asked.session))) return { code: CLOSED.refused, why: 'That conversation is not running here now.' }
-    this.attach(run, viewer, asked.cols, asked.rows, 'attached', !asked.unwatched)
-    return run
   }
 
   /** A conversation a host just filed under another place (`bring`, hostServices.ts): the run holding it takes it at once (the kit's `holding`). */
@@ -1282,7 +1294,7 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
     /* The one sentence this module sends a conversation, once, to one a restart cut off mid-turn
        (`recover`), when the person's setting says so. */
     const settings = readSettings(projectPath)
-    const line = openedTurn(projectPath, settled, readPlaces, markSession, () => this.now(),
+    const line = asked.exact ? undefined : openedTurn(projectPath, settled, readPlaces, markSession, () => this.now(),
       () => settings.resumeCutOff ? resumeLine(restartOf()) : undefined)
     /* The folders beside the project the person gave this project's sessions (folders.ts): writable roots beside it, as the project is. */
     const folders = able.configures ? extraFolders(settings.folders, projectPath) : []
@@ -1313,6 +1325,7 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
     }
     const terminal = await this.lifecycle.spawnSession(file, args, asked, {
       cwd: where.cwd, projectPath, name: this.program.name,
+      beforeSpawn: () => this.exactLaunchRefusal(projectPath, asked),
       environment: () => ({
         ...this.program.environment(),
         /* Git kept in the folder it runs in (`serve/folder`): nothing for one in the project. */
@@ -1345,6 +1358,7 @@ export class Runs extends SessionRuns<Run, Places, Context, GuardAnswer | typeof
       statusTaken: 0,
     }
     return this.announce(run, asked.place, {
+      exact: asked.exact,
       refusedLine, uncheckedLine: why => uncheckedLine(this.program.name, why),
       file, tells, skills: kit?.skills.length, line, folders,
     })

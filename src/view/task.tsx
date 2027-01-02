@@ -10,9 +10,8 @@ import { TerminalView, type Target } from './terminal-view.tsx'
 /**
  * `agent.tasks`'s view (protocol 2.88.0, 2.121.0): `/app?session=<id>`, one conversation alone. The host frames it in
  * a dialog while a task it started runs, and in its Spaces Map's side panel for ANY conversation this module keeps,
- * by its own id. It is drawn at once attached to by its id (a conversation running here, as a task's is); when the
- * server says the conversation is not running but kept at a place of the project the host's greeting names
- * (`/api/task`), it is opened there — resumed — as the place itself would. Typing in the terminal reaches it as ever.
+ * by its own id. The server (`/api/task`) can authorize a view of the current terminal instance, or identify the
+ * recorded place for an exact resume in the host's project. Typing in the terminal reaches the conversation as ever.
  *
  * Go to it (protocol 2.120.0): greeted and sent `kehikot.opened` with `go`, the page lands on the question once the
  * conversation is on screen (`onOpenedLand`, `landOn` through the terminal), or says why not. Nothing is typed.
@@ -30,23 +29,38 @@ export function taskSession(search: string = typeof location === 'undefined' ? '
 export function TaskView({ session, api = realApi }: { session: string; api?: Api }) {
   const { host, lander } = useTaskHost(useHost, ID, session)
   const projectPath = host.projectPath ?? null
-  const [target, setTarget] = useState<Target>({ what: 'watch', session })
+  const [found, setFound] = useState<{ session: string; projectPath: string | null; target: Target | null } | null>(null)
   useEffect(() => {
     let left = false
-    void api
-      .task?.(session, projectPath)
-      .then((at) => {
-        if (left || !at || at.running) return
-        setTarget({ what: 'session', projectPath: at.projectPath, place: { ...at.place, kehikkoName: at.place.kehikkoName ?? '' }, session })
+    const finish = (target: Target | null) => {
+      if (!left) setFound({ session, projectPath, target })
+    }
+    if (!api.task) {
+      finish(null)
+      return
+    }
+    void api.task(session, projectPath).then((at) => {
+      if (!at) finish(null)
+      else if (at.running) finish({ what: 'watch', session, handle: at.watch, settled: at.watchSession })
+      else finish({
+        what: 'session', projectPath: at.projectPath, session, exact: at.exact,
+        place: { ...at.place, kehikkoName: at.place.kehikkoName ?? '' },
       })
-      .catch(() => {})
+    }).catch(() => finish(null))
     return () => {
       left = true
     }
   }, [api, session, projectPath])
+  const ready = found?.session === session && found.projectPath === projectPath
+  const target = ready ? found.target : null
+  useEffect(() => {
+    if (ready && !target) host.ready()
+  }, [ready, target, host.ready])
+  if (!ready) return <div className="h-full" data-task-waiting />
+  if (!target) return <div className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground" data-task-failed>This Codex conversation is unavailable here.</div>
   return (
-    <div className="h-screen w-screen overflow-hidden bg-background" data-task={session} data-task-showing={target.what === 'install' ? undefined : (target.session ?? undefined)}>
-      <TerminalView key={target.what} theme={host.theme} target={target} shown watched lander={lander} onDrawn={host.ready} />
+    <div className="h-screen w-screen overflow-hidden bg-background" data-task={session} data-task-showing={session}>
+      <TerminalView key={JSON.stringify(target)} theme={host.theme} target={target} shown watched lander={lander} onDrawn={host.ready} />
     </div>
   )
 }
