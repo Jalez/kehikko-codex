@@ -14,8 +14,8 @@ export type { Told } from 'kehikot-agent-kit/page/told'
 
 /** Where one conversation is, as `/api/task` says it (protocol 2.121.0): running here, or kept at a place of a project. */
 export type TaskAt =
-  | { running: true }
-  | { running: false; projectPath: string; place: { epic: string | null; parts: string[]; kehikko: { key: string } | { id: number } | null; kehikkoName?: string } }
+  | { running: true; watch: string }
+  | { running: false; projectPath: string; exact?: true; place: { epic: string | null; parts: string[]; kehikko: { key: string } | { id: number } | null; kehikkoName?: string } }
 
 export interface Api extends SessionClient<Listing, ActivityRow, Metered, Notice, SessionsChanged, Stated>, ResumeSettings {
   task?(session: string, projectPath?: string | null): Promise<TaskAt | null>

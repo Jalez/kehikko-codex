@@ -1,4 +1,5 @@
 import { hostVouches } from 'kehikot-module-protocol/serve'
+import { canOpenExactAt } from 'kehikot-agent-kit/record/attachment'
 import { dispatch, hereDoor, deleteOther, projectSettings } from 'kehikot-agent-kit/serve/dispatch'
 import { saidVars } from './posting.ts'
 import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
@@ -55,20 +56,31 @@ export const { answer, stream } = dispatch({
     if (path === '/api/task' && method === 'GET') {
       const session = query.get('session') ?? ''
       if (!PROGRAM.isId(session)) return bad('that is not a session id')
-      const run = theRuns().find(session)
-      if (run && !run.ended) return ok({ ok: true, at: { running: true } })
-      const kept = keptAt(query.get('projectPath'), session)
+      const runs = theRuns()
+      const run = runs.find(session)
+      const projectPath = query.get('projectPath')
+      if (run && !run.ended) {
+        const watch = runs.taskWatch(session, projectPath)
+        return ok({ ok: true, at: watch ? { running: true, watch } : null })
+      }
+      const kept = keptAt(projectPath, session)
       return ok({ ok: true, at: kept ? { running: false, ...kept } : null })
     }
     return save(method, path, query, body, ticket)
   },
 })
 
-export function keptAt(projectPath: string | null | undefined, id: string): { projectPath: string; place: NamedPlace } | null {
+export function keptAt(projectPath: string | null | undefined, id: string): { projectPath: string; place: NamedPlace; exact?: true } | null {
   if (!projectPath) return null
-  const read = readPlaces(projectPath)
+  const root = projectRoot(projectPath)
+  if (!root.ok) return null
+  const read = readPlaces(root.value)
   if (!read.ok || !recordedIds(read.value).includes(id)) return null
   const home = homeOf(read.value, id)
-  const entry = home ? read.value.places[home] : undefined
-  return { projectPath, place: entry ? placeOf(entry) : { epic: null, parts: [], kehikko: null } }
+  if (home) {
+    const entry = read.value.places[home]
+    if (!entry || !canOpenExactAt(read.value, home, id)) return null
+    return { projectPath: root.value, place: placeOf(entry), exact: true }
+  }
+  return { projectPath: root.value, place: { epic: null, parts: [], kehikko: null } }
 }

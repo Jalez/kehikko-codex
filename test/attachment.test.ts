@@ -456,3 +456,57 @@ test('a terminal switch blocks cached queue rewrites and invalidates outstanding
     expect(JSON.stringify(await guard(a))).toContain(`KEHIKOT_PLACE=${token}`)
   } finally { flushRecord(); await world.end() }
 })
+
+test('exact opening reaches a pending unlisted asker beside the personal chat', async () => {
+  const world = new CodexWorld()
+  try {
+    const personal = world.conversation('Personal chat')
+    const asker = world.conversation('Pending asker')
+    const key = placeKey(root)
+    const question = { id: 'q1', at: 1, text: 'Which option?', choices: ['A', 'B'] }
+    expect(born(world.project, root, personal, freshToken()).ok).toBe(true)
+    expect(change(world.project, record => {
+      record.sessions[asker] = {
+        home: key, label: 'Pending asker', added: new Date().toISOString(), lastActive: null, decisions: [question],
+      }
+    }).ok).toBe(true)
+
+    const { runs, commands } = adapter(world)
+    const viewer = { output() {}, say() {}, close() {} }
+    const request = { what: 'session' as const, exact: true as const, projectPath: world.project, place: root, session: asker, cols: 80, rows: 24 }
+    expect(await runs.open({ ...request, place: second }, viewer)).toHaveProperty('code')
+    expect(await runs.open({ ...request, session: null }, viewer)).toHaveProperty('code')
+    expect(await runs.open({ ...request, copy: true }, viewer)).toHaveProperty('code')
+    expect(commands).toHaveLength(0)
+
+    const opened = await runs.open(request, viewer)
+    if ('code' in opened) throw new Error(opened.why)
+    expect(opened.settled).toBe(asker)
+    expect(await runs.open(request, viewer)).toBe(opened)
+    expect(commands).toHaveLength(1)
+    expect(commands[0]?.slice(0, 2)).toEqual(['resume', asker])
+
+    const after = readPlaces(world.project)
+    if (!after.ok) throw new Error(after.error)
+    expect(after.value.places[key]).toMatchObject({ sessions: [personal], current: personal })
+    expect(after.value.sessions[asker]).toMatchObject({ home: key, decisions: [question] })
+
+    const otherProject = join(world.project, 'other-project')
+    mkdirSync(otherProject)
+    expect(runs.taskWatch(asker, otherProject)).toBeNull()
+    const watch = runs.taskWatch(asker, world.project)
+    if (!watch) throw new Error('Expected a watch handle for the asker')
+    const watchRequest = { what: 'watch' as const, handle: watch, cols: 80, rows: 24 }
+    expect(runs.watchOne(watchRequest, viewer)).toBe(opened)
+    expect(runs.watchOne({ ...watchRequest, handle: asker }, viewer)).toHaveProperty('code')
+    opened.at = second
+    expect(runs.watchOne(watchRequest, viewer)).toHaveProperty('code')
+    opened.at = root
+    opened.switchedTo = personal
+    expect(runs.watchOne(watchRequest, viewer)).toHaveProperty('code')
+    expect(await runs.open(request, viewer)).toHaveProperty('code')
+    opened.ended = true
+    expect(runs.watchOne(watchRequest, viewer)).toHaveProperty('code')
+    expect(commands).toHaveLength(1)
+  } finally { flushRecord(); await world.end() }
+})
