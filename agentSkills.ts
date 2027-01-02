@@ -7,7 +7,7 @@ import { readRegistration, registryDir } from 'kehikot-module-protocol/serve'
 import { writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
 
 import { ID } from './manifest.ts'
-import { home } from './program.ts'
+import { codexHome, home } from './program.ts'
 
 /**
  * Kehikot's skills, installed where Codex reads them: `~/.agents/skills/<name>/`.
@@ -78,6 +78,11 @@ const YAML_FILE = join('agents', 'openai.yaml')
 /** Where Codex reads a person's own skills, user-wide, and where this module installs: `~/.agents/skills`. */
 export function agentsSkillsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(home(env), '.agents', 'skills')
+}
+
+/** Where only Codex discovers the provider's connection commands. */
+export function codexSkillsDir(): string {
+  return join(codexHome(), 'skills')
 }
 
 /** One conversation holding an install: its folder and the process that started it. */

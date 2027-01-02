@@ -1,5 +1,7 @@
 # Codex
 
+Type `$space-here` to connect a conversation to the space shown in Kehikot. The legacy `$kehikot-here` spelling is still available.
+
 A terminal holding the Codex CLI session that belongs to the place you are looking at.
 
 Port **8100**. `kehikot.codex`. The sibling of the Claude module (`kehikot.claude`): the same
@@ -35,7 +37,7 @@ framing it: a session belongs to a project, and only a host says which.
   and session ID. Chats listed in several spaces without
   a recorded home need an explicit assignment before they can receive a space’s messages.
 - **Starting or connecting another chat.** Use **View** → **Disconnect this conversation** first.
-  You can reconnect a saved conversation with `$kehikot-here`. A task started for the space occupies
+  You can reconnect a saved conversation with `$space-here`. A task started for the space occupies
   its attachment until the task finishes and leaves the list. A second task start is refused so its
   brief cannot enter the existing conversation. Tasks without a space do not occupy Root.
 - **Filed with no command.** A conversation started here is filed under its place the moment
@@ -43,7 +45,7 @@ framing it: a session belongs to a project, and only a host says which.
   That holds at any container size: in a box too small for a terminal the session is started behind
   the tile all the same, so the tile shows a real one. Until it is spoken to, the bar above it says
   so ("A new Codex conversation: it becomes this kehikko's own…") rather than that nothing is
-  connected. `$kehikot-here`, typed in a Codex conversation started elsewhere, assigns that
+  connected. `$space-here`, typed in a Codex conversation started elsewhere, assigns that
   conversation to the kehikko on screen.
 - **It knows where it is.** At its start — new, resumed, cleared or compacted — a session is told
   its place, one line per module on the kehikko (name, door, what it says to agents — its
@@ -57,7 +59,7 @@ framing it: a session belongs to a project, and only a host says which.
   shows the person those notes, as plain text.
 - **The kehikko's MCP doors** — the host's own and each module's, each carrying the
   conversation's place token — are given to the session for that one process.
-- **Skills, in Codex's `$` menu.** `$kehikot-here`, the skills of every module on the kehikko
+- **Skills, in Codex's `$` menu.** `$space-here`, the skills of every module on the kehikko
   (kehikko-bound ones only when what they need is there), and — when Kehikot › Settings keeps
   every module's skills installed — Kehikot's own and every module's, translated into Codex's
   skill format and installed in `~/.agents/skills`, where Codex reads them (`agentSkills.ts`).
@@ -125,7 +127,7 @@ framing it: a session belongs to a project, and only a host says which.
   you**, *warn*, **○ Finished**), its title and what it is besides this module's own (*background*,
   *copy*), said in the chooser only as *(running elsewhere)* — so a container folded to its header
   and footer still says what is going on. The strips the page drew above the terminal are the
-  footer's too: "No conversation is connected…" with **Copy $kehikot-here** beside it, a run the app
+  footer's too: "No conversation is connected…" with **Copy $space-here** beside it, a run the app
   copies inside the person's click (`copy`, protocol 2.40.0; an app that does not copy keeps the
   page's own bar, where the click is), and "Disconnected …" with **Dismiss**. The header keeps only
   what sets the module up or starts something: the conversation chooser (with New conversation and
@@ -164,7 +166,7 @@ against a stand-in for the Responses API.
 | A conversation open in another process | **adapted** | asked of the lock file (`lsof`); "Open it here anyway" lets Codex itself offer retry or fork. No attach: Codex has no attachable background session |
 | Kehikot's MCP doors per session | **done** | `-c mcp_servers.<name>=…` per run. The place token is in the process's arguments: Codex reads per-run servers from nowhere else that is not `~/.codex` (the token is a pointer, not a credential) |
 | Skills loaded per session, kehikko-bound by `needs` | **adapted** | Codex has no per-run skill folder, so the skills are installed in `~/.agents/skills` while a session holds them, and are in Codex's `$` menu. Every Kehikot install a session is not given is switched off for its process (`-c skills.config=[{path=…,enabled=false}]`). A kehikko-bound skill also checks its place first, for a Codex conversation started outside Kehikot while it is installed. Claude Code skill syntax is translated (`forCodex`) |
-| `/kehikot-here` | **adapted** | `$kehikot-here`: the model runs one `curl` with `$CODEX_THREAD_ID`, outside the sandbox, which the person approves. Declared in the manifest with `installsSkills`, so a host installs it for Codex through this module (kept in `~/.agents/skills` for every conversation when Settings keep every module's skills), never for Claude Code |
+| `/space-here` | **adapted** | `$space-here`: the model runs one `curl` with `$CODEX_THREAD_ID`, outside the sandbox, which the person approves. Declared in the manifest with `installsSkills`, so a host installs it for Codex through this module (kept in `~/.agents/skills` for every conversation when Settings keep every module's skills), never for Claude Code |
 | Context at start and changes at the next prompt | **done** | the same `context.sh`, and the same words (the protocol's `sessionNotes`); SessionStart comes at a new conversation's first prompt |
 | Guards of the modules placed on the kehikko (protocol 2.61.0) | **done** | `guard.sh` as a `PreToolUse` hook, matcher `^Bash$` (Codex names its shell tools, `exec_command` included, `Bash` to a hook). A rewrite is `permissionDecision: "allow"` with `updatedInput.command`, the only shape Codex takes a rewrite in; the rewritten command then goes through the person's approval policy and sandbox like any other. Codex's shell tool waits for its command to exit, so the rewritten command is handed off: `KEHIKOT_DETACH=1 KEHIKOT_PLACE=<the session's place token>` goes in front of it, and a queued run returns at once with its id and is told to the session when it ends (`kehikot-queue run --detach`). A deny is `permissionDecision: "deny"` with the module's words. Subagents' tool calls run the same hooks under the parent conversation's id. While Kehikot restarts (nothing answers, or 502/503/504) the hook asks Kehikot's stable address, the registration and the origin again for up to 20 s (hook timeout 30 s), then lets the command run with an `additionalContext` note that it ran unguarded. Any other error, timeout or answer that is not one of these: the command runs as written |
 | A subagent told the kehikko's notes (protocol 2.61.0) | **done** | `context.sh` at `SubagentStart`: its `additionalContext` is added to the subagent's context (the protocol's `subagentNotes`) |
@@ -371,7 +373,7 @@ not handed a request's headers:
   is the change's branch, `mentioned` when the title, first or last prompt names one of its refs or
   its address, `folder` for the rest. Never `created` or `pushed`: those would need the commands a
   transcript ran, which this module does not read.
-- `POST /api/conversations/bring`: `$kehikot-here`'s writes (`assign`, its token, the pages told;
+- `POST /api/conversations/bring`: `$space-here`'s writes (`assign`, its token, the pages told;
   `disconnect` for no place), only when the conversation is filed under `from` now.
 - `POST /api/tasks/start` (`agent.tasks`): a new conversation started as a container starts one,
   `codex <brief>`, filed under the place when Codex names it. Codex holds the brief through whatever
@@ -407,7 +409,7 @@ scratch home, `CODEX_HOME`, registry and PATH.
 
 By hand, end to end in scratch with the real Codex CLI and a stand-in model API (no account):
 `HOST_DIR=<host worktree> CODEX_BIN=<folder with codex> bun dev/e2e/skills.ts` — the skills in
-Codex's `$` menu, `$kehikot-here` run, a kehikko-bound skill off on another kehikko and removed
+Codex's `$` menu, `$space-here` run, a kehikko-bound skill off on another kehikko and removed
 when its session ends.
 
 ## Served ready-built

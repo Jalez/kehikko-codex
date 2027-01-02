@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { hereSkill, launchKeyFile as keyFor, type ConvertedSkill, convertSkill } from 'kehikot-agent-kit/serve/skill-templates'
+import { spaceHereSkill, launchKeyFile as keyFor, type ConvertedSkill, convertSkill } from 'kehikot-agent-kit/serve/skill-templates'
 import { join } from 'node:path'
 import { PREFERRED_PORT } from './manifest.ts'
 
@@ -23,8 +23,8 @@ import { PREFERRED_PORT } from './manifest.ts'
  *
  * Measured on 0.164.0 against a scratch `CODEX_HOME`: Codex lists a skill in its `$` menu, and runs
  * `$name`, only for a skill it found itself. So the skills a session is given are installed in
- * `~/.agents/skills` (agentSkills.ts), the user-wide folder that is not Codex's own configuration,
- * before the session starts, and held by it until it ends. `skills.config` from `-c` is ADDED to the
+ * `~/.agents/skills` before the session starts and held by it until it ends. The provider’s own
+ * connection commands use `$CODEX_HOME/skills`, which Codex reads and Vibe does not. `skills.config` from `-c` is ADDED to the
  * person's own entries (`[[skills.config]]` in their config.toml stays), and switches a skill off by
  * its path for that one process — a path not there yet included — so every Kehikot install a
  * session is not given is off in it (`disabled`, `disabledArgs`). Codex reads the list when the
@@ -71,7 +71,7 @@ export const PLUGIN_DIR = join(import.meta.dirname, 'plugin')
 export const launchKeyFile = (env: Record<string, string | undefined> = process.env) => keyFor(env)
 export { ORIGIN_SLOT, VERSION_SLOT, LAUNCH_KEY_SLOT, FRONT } from 'kehikot-agent-kit/serve/skill-templates'
 
-export const { serveFrom, servedOrigin, skillTemplate, fill, skillText, skillDeclarations, skillAt, isSkillPath } = hereSkill(PREFERRED_PORT, 'Type $kehikot-here in a Codex conversation to assign that conversation to the kehikko on screen in Kehikot.', {
+export const { serveFrom, servedOrigin, skillTemplate, fill, skillText, skillDeclarations, skillAt, isSkillPath } = spaceHereSkill(PREFERRED_PORT, '$', {
   read: name => readFileSync(join(PLUGIN_DIR, 'skills', name, 'SKILL.md'), 'utf8'),
   sha256: text => createHash('sha256').update(text).digest('hex'),
   onOrigin: origin => { served = origin },

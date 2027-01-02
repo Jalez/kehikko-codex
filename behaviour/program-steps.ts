@@ -64,7 +64,7 @@ const launchSteps = defineSteps<ProgramWorld>(step => {
   })
 })
 
-const menuSteps = menuStepsFor(rows, '$kehikot-here', expect)
+const menuSteps = menuStepsFor(rows, '$space-here', expect)
 
 const sessionSteps = defineSteps<ProgramWorld>(step => {
   step("the rollout ends during work", w => {

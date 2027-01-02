@@ -2,7 +2,7 @@
 @world:security
 Feature: A conversation is placed only by the person or by Kehikot
   Only Kehikot's own server may find a conversation or file it under a space through the module, and it never takes
-  one filed under another space. $kehikot-here believes only a conversation Codex says is running, in a project
+  one filed under another space. $space-here believes only a conversation Codex says is running, in a project
   Kehikot holds. A conversation speaks only with its own key.
 
   Scenario: Only Kehikot may file a conversation through the module
@@ -27,17 +27,17 @@ Feature: A conversation is placed only by the person or by Kehikot
     Then the module answers that it is elsewhere
     And "Plan the login" is filed under "Auth"
 
-  Scenario: $kehikot-here refuses a conversation nothing has seen
+  Scenario: $space-here refuses a conversation nothing has seen
     Given the person has "Auth" on screen
     And a conversation "Draft the docs" that Codex does not list, and no project has a record of
-    When "Draft the docs" types $kehikot-here
+    When "Draft the docs" types $space-here
     Then it is told: "does not list this conversation as running, and no Kehikot project has its record, so nothing was assigned"
     And "Draft the docs" is filed under no space
 
-  Scenario: $kehikot-here refuses a conversation in a folder Kehikot does not hold
+  Scenario: $space-here refuses a conversation in a folder Kehikot does not hold
     Given the person has "Auth" on screen
     And Codex runs "Draft the docs" in the project
-    When "Draft the docs" types $kehikot-here in a folder Kehikot does not hold as a project
+    When "Draft the docs" types $space-here in a folder Kehikot does not hold as a project
     Then it is told: "which is not a project in Kehikot, so nothing was assigned"
     And "Draft the docs" is filed under no space
 

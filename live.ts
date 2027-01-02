@@ -43,7 +43,7 @@ import { StatusReader } from './status.ts'
 import { LABEL_CHARS, PROGRAM, TELLS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type HookGroup, type Program, type Running, type State, type Top } from './program.ts'
 import { PLACE_TOKEN, reserveStart, releaseStart, unavailable, recordedFolder, assign, attach, born, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
 
-import { disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
+import { codexSkillsDir, disabledArgs, resyncEverywhere, sweep } from './agentSkills.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { CONTEXT_EVENTS, GUARD_MATCHER, GUARD_TIMEOUT, contextScriptIn, guardScriptIn, filesFor, removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { askedProviders, keptAt } from './workQueue.ts'
@@ -1610,7 +1610,7 @@ export function theRuns(log: (line: string) => void = () => {}): Runs {
     afterProjects() {
       /* Skills a session of a process that stopped without ending them held: let go of now (agentSkills.ts). */
       try {
-        for (const line of sweep()) log(`codex: ${line}`)
+        for (const line of [...sweep(), ...sweep(codexSkillsDir())]) log(`codex: ${line}`)
       } catch {
         /* Swept when the next session ends. */
       }
