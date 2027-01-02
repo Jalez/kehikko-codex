@@ -474,7 +474,7 @@ test('exact opening reaches a pending unlisted asker beside the personal chat', 
     const { runs, commands } = adapter(world)
     const viewer = { output() {}, say() {}, close() {} }
     const request = { what: 'session' as const, exact: true as const, projectPath: world.project, place: root, session: asker, cols: 80, rows: 24 }
-    expect(await runs.open({ ...request, place: second }, viewer)).toHaveProperty('code')
+    expect(await runs.open({ ...request, place: { ...root, epic: 'wrong' } }, viewer)).toHaveProperty('code')
     expect(await runs.open({ ...request, session: null }, viewer)).toHaveProperty('code')
     expect(await runs.open({ ...request, copy: true }, viewer)).toHaveProperty('code')
     expect(commands).toHaveLength(0)
@@ -494,7 +494,7 @@ test('exact opening reaches a pending unlisted asker beside the personal chat', 
     const otherProject = join(world.project, 'other-project')
     mkdirSync(otherProject)
     expect(runs.taskWatch(asker, otherProject)).toBeNull()
-    const watch = runs.taskWatch(asker, world.project)
+    const watch = runs.taskWatch(asker, world.project)?.watch
     if (!watch) throw new Error('Expected a watch handle for the asker')
     const watchRequest = { what: 'watch' as const, handle: watch, cols: 80, rows: 24 }
     expect(runs.watchOne(watchRequest, viewer)).toBe(opened)

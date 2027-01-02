@@ -35,9 +35,13 @@ export function TaskView({ session, api = realApi }: { session: string; api?: Ap
     const finish = (target: Target | null) => {
       if (!left) setFound({ session, projectPath, target })
     }
-    void api.task?.(session, projectPath).then((at) => {
+    if (!api.task) {
+      finish(null)
+      return
+    }
+    void api.task(session, projectPath).then((at) => {
       if (!at) finish(null)
-      else if (at.running) finish({ what: 'watch', session, handle: at.watch })
+      else if (at.running) finish({ what: 'watch', session, handle: at.watch, settled: at.watchSession })
       else finish({
         what: 'session', projectPath: at.projectPath, session, exact: at.exact,
         place: { ...at.place, kehikkoName: at.place.kehikkoName ?? '' },

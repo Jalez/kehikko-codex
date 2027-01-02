@@ -61,7 +61,7 @@ export const { answer, stream } = dispatch({
       const projectPath = query.get('projectPath')
       if (run && !run.ended) {
         const watch = runs.taskWatch(session, projectPath)
-        return ok({ ok: true, at: watch ? { running: true, watch } : null })
+        return ok({ ok: true, at: watch ? { running: true, ...watch } : null })
       }
       const kept = keptAt(projectPath, session)
       return ok({ ok: true, at: kept ? { running: false, ...kept } : null })
