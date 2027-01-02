@@ -12,9 +12,10 @@ import { filesFor, removeKit, sessionKit, skillsText } from '../skills.ts'
 import { skillAt } from '../skillTemplates.ts'
 
 test('both connection commands advertise and serve this provider’s guarded transport', () =>
-  checkSpaceHereSkills(MANIFEST.declares?.skills?.map(skill => skill.name), skillAt, '$', 'CODEX_THREAD_ID'))
+  checkSpaceHereSkills(expect, MANIFEST.declares?.skills?.map(skill => skill.name), skillAt, '$', 'CODEX_THREAD_ID'))
 
 test('both commands are person-invoked in sessions', () => checkSpaceHereInstallation(
+  expect, tmpdir(),
   base => sessionKit([], { base, agentsDir: join(base, 'agents'), personal: [] }),
   (kit, base) => removeKit(kit.dir, join(base, 'agents')),
 ))
